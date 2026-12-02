@@ -1,19 +1,19 @@
 :root {
-  --bg: #f6efe6;
-  --panel: #fffcf8;
-  --panel-2: #faf4ec;
-  --ink: #2e2622;
-  --muted: #74675e;
-  --line: #eadfd2;
+  --bg: #f4f2ec;
+  --panel: #fffdf9;
+  --panel-2: #f7f5ef;
+  --ink: #2a2724;
+  --muted: #6e6a63;
+  --line: #e4e0d6;
   --accent: #b5475b;
   --accent-deep: #8f3048;
   --accent-ink: #fff;
-  --accent-soft: #f8e4e6;
-  --view-bg: #ebe3d8;
+  --accent-soft: #f6e3e6;
+  --view-bg: #d6ddd8;
   --ok: #4f9462;
   --warn: #c98a14;
   --err: #c0453a;
-  --info: #5b87c5;
+  --info: #4f7fbf;
   --radius: 18px;
   --shadow: 0 1px 2px rgba(70, 45, 30, .06), 0 8px 24px rgba(70, 45, 30, .08);
   --font: 'Nunito Variable', 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -22,8 +22,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1719; --panel: #262022; --panel-2: #2d2629; --ink: #f1e8e2; --muted: #b0a29b; --line: #3d3336;
-    --accent: #ef8fa3; --accent-deep: #c9647a; --accent-ink: #2a1218; --accent-soft: #46272f; --view-bg: #2b2427;
+    --bg: #171a1a; --panel: #212525; --panel-2: #272c2c; --ink: #eef0ec; --muted: #a3aaa5; --line: #343a39;
+    --accent: #ef8fa3; --accent-deep: #c9647a; --accent-ink: #2a1218; --accent-soft: #45282f; --view-bg: #2a3231;
     --ok: #6fbf85; --warn: #e0ad45; --err: #ec7b70; --info: #86aee6;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .28);
     color-scheme: dark;
