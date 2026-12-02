@@ -642,6 +642,10 @@ function attach(
     const roll = rotator(zProj, wantN);
     rot = (v: V) => roll(rot0(v));
   }
+  // the plane it is pressed in is the one it was squashed in, turned with it: the plane worked out
+  // above from the unturned direction was off by the tilt of a piece on top of the head, and the
+  // solver then pulled a bee's wing into that plane, out of its own, until it crumpled
+  if (pi.piece.flatten && !hang) planes.set(pi, norm(rot([0, 0, 1])));
   const radiusOut = w * 0.4 + overCap;
   const dest = add(target, mul(normal, radiusOut));
   for (const id of pi.nodeIds) {
@@ -674,7 +678,10 @@ function attach(
       const out = norm([hb[0] - hostC[0], 0, hb[2] - hostC[2]]);
       const along = dot(sub(pv, hb), out);
       if (along < lift) pos.set(add(pv, mul(out, lift - along)), id * 3);
-      if (!edge.includes(id)) seamEdges.push({ a: id, b, kind: 'seam', rest: 0, stick: Math.max(lift, along) });
+      // (a limp tube is only kept clear of the surface, not held to the stitch it started by: the
+      // end of a cat's tail that hangs past the body was pinned to the few stitches at the bottom
+      // of the body, and its last rounds bunched up there into a ragged lump)
+      if (!edge.includes(id)) seamEdges.push({ a: id, b, kind: 'seam', rest: 0, stick: limp ? -lift : Math.max(lift, along) });
     }
   }
   if (meridian && meridian.length >= 2) {
@@ -936,6 +943,38 @@ function attachWrap(g: StitchGraph, host: PieceInstance, pi: PieceInstance, pos:
     const rr = r0 + out, t = th.get(id)!;
     pos.set([C[0] + rr * Math.cos(t), C[1] - out * 0.8, C[2] + rr * Math.sin(t)], id * 3);
   }
+  // a veil (worked from part of its chain, on a bun on top of the head) hangs down the back of the
+  // head, not out round it: laid out round, its rows ringed the hair like a hat band and crumpled
+  // against it. Each row hangs a row lower, over the head and hair behind it, and a row wider than
+  // the back of the head flares out into a bell instead of wrapping round to the face.
+  if (a0 !== FRONT && near.length) {
+    const below = near.filter((id) => pos[id * 3 + 1] < C[1]);
+    // how far the head and hair reach out behind the bun's axis, at a height
+    const reach = (y: number, band: number) => {
+      let r = 0;
+      for (const id of below) {
+        if (Math.abs(pos[id * 3 + 1] - y) > band) continue;
+        const dx = pos[id * 3] - C[0], dz = pos[id * 3 + 2] - C[2];
+        r = Math.max(r, Math.hypot(dx, dz));
+      }
+      return r;
+    };
+    let y = C[1] - w * 0.5;
+    for (const r of strip.slice(1)) {
+      const hr = r.nodes.reduce((a, id) => a + (g.nodes[id].h || w), 0) / r.nodes.length;
+      y -= hr * 0.9;
+      const width = r.nodes.reduce((a, id) => a + (g.nodes[id].w || w), 0);
+      const rr = Math.max(r0, reach(y, hr) + w, width / (Math.PI * 1.2));
+      const tg = r.nodes.map((id) => th.get(into.get(id) ?? -1)).filter((t): t is number => t !== undefined);
+      const xm = r.nodes.reduce((a, id) => a + flat.get(id)![0], 0) / r.nodes.length;
+      const tm = tg.length ? tg.reduce((a, b) => a + b, 0) / tg.length : a0;
+      for (const id of r.nodes) {
+        const t = tm + (sgn * (flat.get(id)![0] - xm)) / rr;
+        th.set(id, t);
+        pos.set([C[0] + rr * Math.cos(t), y, C[2] + rr * Math.sin(t)], id * 3);
+      }
+    }
+  }
   const hostIds = rows.slice(Math.max(0, k - 2), k + 3).flatMap((q) => q.nodes);
   for (const id of chain) {
     const pv = get(pos, id);
@@ -954,7 +993,7 @@ function attachWrap(g: StitchGraph, host: PieceInstance, pi: PieceInstance, pos:
     const pv = get(pos, id);
     let b = others[0], d2 = Infinity;
     for (const hid of others) { const d = sub(get(pos, hid), pv); const q = dot(d, d); if (q < d2) { d2 = q; b = hid; } }
-    const off = (g.nodes[b].h || w) * 0.8;
+    const off = (g.nodes[b].h || w) * 1.2;
     const nb = norm(sub(get(pos, b), cOf.get(b)!));
     const d = dot(sub(pv, get(pos, b)), nb);
     if (d < off) pos.set(add(pv, mul(nb, off - d)), id * 3);
