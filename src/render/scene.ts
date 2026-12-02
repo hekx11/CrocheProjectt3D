@@ -123,9 +123,17 @@ export class CrochetView {
     this.fit();
   }
 
+  /** Nothing to show (the pattern was emptied): hide the last model until a new one comes. */
+  clear() {
+    this.dirty = true;
+    this.model = null;
+    for (const o of [this.mesh, this.shells, this.ridges, this.markers, this.yarn.group]) if (o) o.visible = false;
+  }
+
   /** New model (topology changed). */
   setModel(model: Model) {
     this.dirty = true;
+    for (const o of [this.shells, this.ridges, this.markers, this.yarn.group]) o.visible = true;
     const keepView = !!this.model;
     this.model = model;
     if (this.mesh) {
@@ -411,6 +419,8 @@ export class CrochetView {
   }
 
   highlight(line: number) {
+    // a cursor move within the same line changes nothing; recolouring a big piece is slow
+    if (line === this.highlightLine) return;
     this.dirty = true;
     this.highlightLine = line;
     this.applyColors();

@@ -65,6 +65,6 @@ export function renderOutline(el: HTMLElement, summary: HTMLElement, p: Pattern,
   }));
   const n = p.pieces.reduce((a, x) => a + x.quantity, 0);
   summary.innerHTML = p.pieces.length
-    ? `${n} ${n === 1 ? 'piece' : 'pieces'} · ${rowsTotal} ${p.pieces.every((x) => x.construction === 'rows') ? 'rows' : p.pieces.some((x) => x.construction === 'rows') ? 'rows and rounds' : 'rounds'} · ${sts} stitches <span class="badge ${issues.length ? 'check' : 'ok'}">${issues.length ? `${issues.length} to check` : 'all counts add up'}</span>`
+    ? `${n} ${n === 1 ? 'piece' : 'pieces'} · ${rowsTotal} ${p.pieces.every((x) => x.construction === 'rows') ? (rowsTotal === 1 ? 'row' : 'rows') : p.pieces.some((x) => x.construction === 'rows') ? 'rows and rounds' : rowsTotal === 1 ? 'round' : 'rounds'} · ${sts} ${sts === 1 ? 'stitch' : 'stitches'} <span class="badge ${issues.length ? 'check' : 'ok'}">${issues.length ? `${issues.length} to check` : 'all counts add up'}</span>`
     : '';
 }

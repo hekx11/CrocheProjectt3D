@@ -152,6 +152,8 @@ const STILL = /[?&]still\b/.test(location.search);
 let model: Model | null = null;
 let lastPos: Float32Array | null = null;
 let warm = new Map<string, [number, number, number]>();
+// a solver crash must not leave "Shaping your piece…" spinning for ever
+worker.onerror = (e) => { $('solving').hidden = true; console.error('The shape solver stopped:', e.message); };
 worker.onmessage = (e: MessageEvent<{ type: 'frame'; job: number; pos: Float32Array; done: boolean }>) => {
   if (e.data.job !== job || !model) return;
   lastPos = e.data.pos;
@@ -185,7 +187,7 @@ function rememberPositions() {
 // ---------------------------------------------------------------- editor
 const annotationDeco = new MatchDecorator({ regexp: /=>.*$/g, decoration: Decoration.mark({ class: 'cm-annotation' }) });
 const labelDeco = new MatchDecorator({
-  regexp: /^\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*\d+(?:\s*-\s*\d+)?\s*[:.]?|\d+(?:\s*-\s*\d+)?\s*[:.)])|[\[(]\d+[\])]/gim,
+  regexp: /^\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*\d+(?:\s*-\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*)?\d+)?\s*[:.]?|\d+(?:\s*-\s*\d+)?\s*[:.)])|[\[(]\d+[\])]/gim,
   decoration: (m) => Decoration.mark({ class: /^[\[(]/.test(m[0]) ? 'cm-count' : 'cm-rowlabel' }),
 });
 const decoPlugin = (md: MatchDecorator) => ViewPlugin.fromClass(class {
@@ -193,8 +195,6 @@ const decoPlugin = (md: MatchDecorator) => ViewPlugin.fromClass(class {
   constructor(v: EditorView) { this.decorations = md.createDeco(v); }
   update(u: ViewUpdate) { this.decorations = md.updateDeco(u, this.decorations); }
 }, { decorations: (v) => v.decorations });
-
-const activeLineDeco = Decoration.line({ class: 'cm-activeRow' });
 
 const initial = store.get('crochet3d.pattern') ?? bear;
 const editor = new EditorView({
@@ -245,9 +245,19 @@ function rebuild(force: boolean) {
   if (!force && topology === lastTopology) return;
   lastTopology = topology;
   if (lastPos && model) rememberPositions();
-  if (!pattern.pieces.length) { $('size').textContent = 'Waiting for your pattern…'; $('size-source').textContent = ''; return; }
+  if (!pattern.pieces.length) {
+    job++; // frames still coming from the last solve are for a model that is gone
+    model = null;
+    lastPos = null;
+    view.clear();
+    $('solving').hidden = true;
+    $('size').textContent = 'Waiting for your pattern…';
+    $('size-source').textContent = '';
+    return;
+  }
   model = buildModel(pattern, user, warm);
   view.setModel(model);
+  view.highlight(-1); // the new mesh starts uncoloured; let onCursor below light the line again
   $('size-source').textContent = `Worked out from ${model.sizing.source}, ${model.sizing.fiber} yarn · one sc ≈ ${model.sizing.w.toFixed(1)} × ${model.sizing.h.toFixed(1)} mm`;
   $('solving').hidden = false;
   job++;
@@ -280,11 +290,11 @@ view.onPick = (line) => {
   editor.dispatch({ selection: { anchor: l.from, head: l.to }, scrollIntoView: true });
   view.highlight(line);
 };
-void activeLineDeco;
 
 // ---------------------------------------------------------------- picking a reading
 /** Write the chosen reading on the line as "=> short syntax", so the text stays the single source of truth. */
 function pickReading(line: number, reading: string) {
+  if (line + 1 > editor.state.doc.lines) return; // the outline is a moment behind a deletion
   const l = editor.state.doc.line(line + 1);
   const ann = l.text.indexOf('=>');
   const body = (ann >= 0 ? l.text.slice(0, ann) : l.text).trimEnd();
@@ -301,6 +311,7 @@ ex.addEventListener('change', () => {
 });
 function setText(text: string) {
   editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
+  clearTimeout(timer); // the dispatch scheduled a rebuild; the one below does it now
   warm = new Map();
   lastPos = null;
   model = null;
@@ -313,7 +324,9 @@ $('btn-save').addEventListener('click', () => {
   const blob = new Blob([editor.state.doc.toString()], { type: 'text/plain' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${(pattern?.title ?? 'pattern').replace(/[^\w-]+/g, '-').toLowerCase()}.txt`;
+  // keep letters of any language ("Café" → café, "Мишка" → мишка), drop the rest
+  const slug = (pattern?.title ?? '').normalize('NFC').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  a.download = `${slug || 'pattern'}.txt`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
@@ -389,7 +402,11 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 // ---------------------------------------------------------------- writing guide
 const guide = $('guide') as HTMLDialogElement;
 $('btn-guide').addEventListener('click', () => { guide.returnValue = ''; guide.showModal(); guide.scrollTop = 0; });
-guide.addEventListener('click', (e) => { if (e.target === guide) guide.close(); }); // click outside the sheet
+// click outside the sheet (the dialog's own padding is inside it, so test the box, not the target)
+guide.addEventListener('click', (e) => {
+  const r = guide.getBoundingClientRect();
+  if (e.target === guide && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) guide.close();
+});
 guide.addEventListener('close', () => {
   if (guide.returnValue !== 'example') return;
   const mine = editor.state.doc.toString().trim();
