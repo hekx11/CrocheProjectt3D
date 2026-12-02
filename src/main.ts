@@ -10,7 +10,7 @@ import { fabricThickness, type UserMaterials } from './geometry/sizing';
 import { CrochetView } from './render/scene';
 import type { Pattern } from './model/types';
 import { renderOutline } from './ui/outline';
-import { applyColorOverrides, patternKey, renderYarnColors, swatchList, yarnsInUse, type ColorOverrides } from './ui/yarnColors';
+import { applyColorOverrides, patternKey, renderYarnColors, yarnsInUse, type ColorOverrides } from './ui/yarnColors';
 import { importPdf, renderPage } from './pdf/extract';
 import { startTour } from './ui/tour';
 
@@ -89,7 +89,6 @@ let colors: ColorOverrides = {};
 try { colors = JSON.parse(store.get('crochet3d.colors') ?? '{}') ?? {}; } catch { /* ignore */ }
 const saveColors = () => store.set('crochet3d.colors', JSON.stringify(colors));
 let patternColors = new Map<string, string>(); // what the pattern itself says, per yarn id
-document.body.append(swatchList());
 let recolorFrame = 0;
 function pickColor(id: string, color: string | null) {
   if (!pattern) return;
