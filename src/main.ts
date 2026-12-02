@@ -44,7 +44,17 @@ const store = {
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---------------------------------------------------------------- 3D view
-const view = new CrochetView($('viewport'));
+// Without WebGL the pattern is still read and checked; only the preview is missing.
+const view: CrochetView = (() => {
+  try {
+    return new CrochetView($('viewport'));
+  } catch {
+    const p = Object.assign(document.createElement('p'), { className: 'gl-missing', textContent: 'The 3D preview needs WebGL, which is turned off or not available in this browser. Your pattern is still read and its counts checked.' });
+    $('viewport').append(p);
+    const fields: Record<string | symbol, unknown> = {};
+    return new Proxy(fields, { get: (t, k) => (k in t ? t[k] : () => {}) }) as unknown as CrochetView;
+  }
+})();
 const applyBg = () => view.setBackground(getComputedStyle(document.documentElement).getPropertyValue('--view-bg').trim() || '#efe8e0');
 applyBg();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyBg);
@@ -62,7 +72,15 @@ function syncMaterialsForm() {
   ($('m-h') as HTMLInputElement).value = user.scHeightMm ? String(user.scHeightMm) : '';
 }
 function readMaterialsForm() {
-  const num = (id: string) => { const v = parseFloat(($(id) as HTMLInputElement).value); return Number.isFinite(v) && v > 0 ? v : undefined; };
+  // keep values inside the field's own min/max, and show the value actually used
+  const num = (id: string) => {
+    const el = $(id) as HTMLInputElement;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v <= 0) { if (el.value) el.value = ''; return undefined; }
+    const c = Math.min(+el.max || Infinity, Math.max(+el.min || 0, v));
+    if (c !== v) el.value = String(c);
+    return c;
+  };
   const w = ($('m-weight') as HTMLSelectElement).value;
   user = {
     tension: ($('m-tension') as HTMLSelectElement).value as UserMaterials['tension'],

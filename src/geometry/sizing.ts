@@ -61,8 +61,10 @@ export function computeSizing(p: Pattern, user: UserMaterials): Sizing {
   const ratio = fiberName === 'chenille' || fiberName === 'velvet' ? 0.68 : 0.85;
   const base = { fiber: fiberName, stiffness: fiber.stiffness, fuzz: fiber.fuzz, sheen: fiber.sheen, roughness: fiber.roughness };
 
-  if (user.scWidthMm) {
-    return { ...base, w: user.scWidthMm, h: user.scHeightMm ?? user.scWidthMm * ratio, source: 'your gauge' };
+  if (user.scWidthMm || user.scHeightMm) {
+    // either measurement alone is enough; the other follows from the usual stitch shape
+    const w = user.scWidthMm ?? user.scHeightMm! / ratio;
+    return { ...base, w, h: user.scHeightMm ?? w * ratio, source: 'your gauge' };
   }
   const g = mat.gauge;
   if (g && g.kind === 'grid' && g.stitches > 0) {

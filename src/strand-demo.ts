@@ -259,10 +259,12 @@ function show() {
 slider.addEventListener('input', show);
 (document.getElementById('rounds') as HTMLInputElement).addEventListener('change', (e) => paint((e.target as HTMLInputElement).checked));
 const q = new URLSearchParams(location.search);
-if (q.has('t')) slider.value = q.get('t')!;
+const tq = Number(q.get('t'));
+if (q.has('t') && Number.isFinite(tq)) slider.value = String(Math.max(0, Math.min(1000, tq)));
 if (q.has('rounds')) { (document.getElementById('rounds') as HTMLInputElement).checked = true; paint(true); }
 if (q.has('side')) camera.position.set(0, -75, 18);
 if (q.has('back')) camera.position.set(0, 38, -70);
-if (q.has('cam')) { const [x, y, z, tx, ty, tz] = q.get('cam')!.split(',').map(Number); camera.position.set(x, y, z); controls.target.set(tx || 0, ty || 0, tz || 0); }
+const cam = q.get('cam')?.split(',').map(Number) ?? [];
+if (cam.length >= 3 && cam.slice(0, 3).every(Number.isFinite)) { const [x, y, z, tx, ty, tz] = cam; camera.position.set(x, y, z); controls.target.set(tx || 0, ty || 0, tz || 0); }
 show();
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
