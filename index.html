@@ -21,7 +21,7 @@
         </label>
         <button id="btn-open" class="btn primary" title="Open a pattern from a PDF or a text file. It stays on your device."><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V6a1 1 0 0 1 1-1h4.5l2 2.5H19a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/></svg><span>Open a pattern</span></button>
         <button id="btn-save" class="btn soft" title="Download your pattern as a text file"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg><span>Save</span></button>
-        <button id="btn-materials" class="btn soft" aria-expanded="false" title="Your yarn, hook, colours and how tightly you crochet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M5.5 8.5c4 2.5 9 2.5 13 0M4.2 13c5 3 10.6 3 15.6 0M7 18c3 1.6 7 1.6 10 0"/></svg><span>Yarn &amp; hook</span></button>
+        <button id="btn-materials" class="btn soft" aria-expanded="false" aria-controls="materials" title="Your yarn, hook, colours and how tightly you crochet"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M5.5 8.5c4 2.5 9 2.5 13 0M4.2 13c5 3 10.6 3 15.6 0M7 18c3 1.6 7 1.6 10 0"/></svg><span>Yarn &amp; hook</span></button>
         <button id="btn-help" class="btn soft" title="A one-minute tour of how this works"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 2M12 17.2v.1"/></svg><span>How it works</span></button>
         <input type="file" id="file-any" accept=".pdf,.txt,.md,application/pdf,text/plain" hidden />
       </nav>
@@ -99,12 +99,12 @@
       <div class="row-end"><button id="m-reset" class="btn soft">Back to the pattern's values</button><button id="m-close" class="btn primary">Done</button></div>
     </aside>
 
-    <dialog id="pdf-dialog" class="pdf-dialog">
+    <dialog id="pdf-dialog" class="pdf-dialog" aria-labelledby="pdf-title">
       <form method="dialog">
-        <h2>Check the pattern we read from your PDF</h2>
+        <h2 id="pdf-title">Check the pattern we read from your PDF</h2>
         <p class="muted small">Your PDF stays on your device, nothing is uploaded. Compare the text with the page, fix anything that came out wrong, then use it.</p>
         <div class="pdf-grid">
-          <div class="pdf-page"><canvas id="pdf-canvas"></canvas></div>
+          <div class="pdf-page"><canvas id="pdf-canvas" role="img" aria-label="A page of your PDF"></canvas></div>
           <div class="pdf-text">
             <ul id="pdf-warnings" class="warnings"></ul>
             <textarea id="pdf-textarea" spellcheck="false" aria-label="Pattern text read from the PDF"></textarea>

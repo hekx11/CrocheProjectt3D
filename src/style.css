@@ -35,7 +35,7 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 500 15px/1.5 var(--font); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
 h2, h3 { font-family: var(--display); font-weight: 600; letter-spacing: -0.01em; }
 button, select, input, textarea { font: inherit; color: inherit; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -137,7 +137,8 @@ select, input[type='number'] { background: var(--panel); border: 1px solid var(-
 .hud-label { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .size { font: 600 21px/1.25 var(--display); font-variant-numeric: tabular-nums; }
 .size .inch { font: 500 13.5px var(--font); color: var(--muted); margin-left: 6px; white-space: nowrap; }
-.hud-right { position: absolute; right: 14px; top: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+/* the "Shaping…" pill stacks under Reset view so it never covers the size readout */
+.hud-right { position: absolute; right: 14px; top: 14px; display: flex; flex-direction: column-reverse; gap: 8px; align-items: flex-end; }
 .pill { display: inline-flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 7px 14px; font-size: 13.5px; font-weight: 700; }
 .pill[hidden] { display: none; }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .8s linear infinite; }

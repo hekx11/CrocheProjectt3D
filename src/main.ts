@@ -115,12 +115,17 @@ function showYarnColors() {
 const toggleMaterials = (open?: boolean) => {
   const p = $('materials');
   const show = open ?? p.hidden;
+  const wasOpen = !p.hidden;
   p.hidden = !show;
   $('btn-materials').setAttribute('aria-expanded', String(show));
+  // keyboard users land in the panel, and back on its button when it closes
+  if (show && !wasOpen) ($('m-tension') as HTMLElement).focus();
+  else if (!show && wasOpen && (p.contains(document.activeElement) || document.activeElement === document.body)) $('btn-materials').focus();
 };
 $('btn-materials').addEventListener('click', () => toggleMaterials());
 $('m-close').addEventListener('click', () => toggleMaterials(false));
-window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !$('materials').hidden) toggleMaterials(false); });
+// an open dialog (Writing tips, PDF) takes its own Escape; the panel behind it stays open
+window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !$('materials').hidden && !document.querySelector('dialog[open], .tour')) toggleMaterials(false); });
 
 // ---------------------------------------------------------------- solver worker
 const worker = new Worker(new URL('./geometry/solver.worker.ts', import.meta.url), { type: 'module' });
@@ -184,6 +189,7 @@ const editor = new EditorView({
     placeholder('Type or paste your pattern here, for example:\nRnd 1: 6 sc in MR (6)'),
     EditorView.lineWrapping,
     lintGutter(),
+    EditorView.contentAttributes.of({ 'aria-label': 'Your pattern', 'aria-describedby': 'outline-summary' }),
     decoPlugin(annotationDeco),
     decoPlugin(labelDeco),
     EditorView.updateListener.of((u) => {
@@ -299,31 +305,59 @@ $('file-any').addEventListener('change', async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = '';
   if (!f) return;
-  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await openPdf(f);
+  // go by the content, not the name: a PDF saved as .txt must not land in the editor as binary
+  const head = new TextDecoder().decode(await f.slice(0, 1024).arrayBuffer());
+  if (head.includes('%PDF-') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await openPdf(f);
   else setText(await f.text());
 });
 
 // PDF import with review step
+let pdfSeq = 0;
+let pdfDoc: any = null;
 async function openPdf(f: File) {
+  const seq = ++pdfSeq;
   const dlg = $('pdf-dialog') as HTMLDialogElement;
   const ta = $('pdf-textarea') as HTMLTextAreaElement;
+  const use = $('pdf-use') as HTMLButtonElement;
+  const cv = $('pdf-canvas') as HTMLCanvasElement;
   const warn = $('pdf-warnings');
-  ta.value = 'Reading your PDF…';
+  const done = () => { void pdfDoc?.loadingTask?.destroy(); pdfDoc = null; };
+  done();
+  ta.value = '';
+  ta.placeholder = 'Reading your PDF…';
+  use.disabled = true;
+  cv.width = cv.height = 0; // no page from the previous PDF
   warn.innerHTML = '';
-  dlg.showModal();
+  dlg.returnValue = '';
+  // set before awaiting, so a handler from an earlier import can never fire with this one's text
+  dlg.onclose = () => {
+    if (seq !== pdfSeq) return;
+    done();
+    if (dlg.returnValue === 'use' && ta.value.trim()) setText(ta.value);
+  };
+  if (!dlg.open) dlg.showModal();
   try {
-    const res = await importPdf(f);
+    const res = await importPdf(f, (i, n) => { if (seq === pdfSeq && n > 3) ta.placeholder = `Reading page ${i} of ${n}…`; });
+    if (seq !== pdfSeq || !dlg.open) { void res.doc.loadingTask?.destroy(); return; }
+    pdfDoc = res.doc;
     ta.value = res.text;
     for (const w of res.warnings) warn.append(Object.assign(document.createElement('li'), { textContent: w }));
-    const check = parsePattern(res.text);
-    const issues = check.diagnostics.filter((d) => d.severity !== 'info');
-    if (issues.length) warn.append(Object.assign(document.createElement('li'), { textContent: `${issues.length} line(s) need a look. They are underlined in your pattern after you use it.` }));
-    await renderPage(res.doc, res.bestPage, $('pdf-canvas') as HTMLCanvasElement, Math.min(420, window.innerWidth - 80));
+    // counting problems parses the whole text; skip it for huge imports, the editor shows them anyway
+    if (res.text.length < 60000) {
+      const issues = parsePattern(res.text).diagnostics.filter((d) => d.severity !== 'info');
+      if (issues.length) warn.append(Object.assign(document.createElement('li'), { textContent: `${issues.length} line(s) need a look. They are underlined in your pattern after you use it.` }));
+    }
+    use.disabled = false;
+    try {
+      await renderPage(res.doc, res.bestPage, cv, Math.min(420, window.innerWidth - 80));
+    } catch { /* the preview is optional; the text is already there */ }
   } catch (err) {
+    if (seq !== pdfSeq) return;
     ta.value = '';
-    warn.append(Object.assign(document.createElement('li'), { textContent: `Could not read this PDF (${(err as Error).message}). You can paste the pattern text instead.` }));
+    warn.append(Object.assign(document.createElement('li'), { textContent: `Could not read this PDF: ${(err as Error).message}. You can paste the pattern text instead.` }));
+  } finally {
+    if (seq === pdfSeq) { use.disabled = false; ta.placeholder = ''; }
   }
-  dlg.onclose = () => { if (dlg.returnValue === 'use' && ta.value.trim()) setText(ta.value); };
 }
 
 // mobile tabs
@@ -355,7 +389,7 @@ function tour() {
     { target: '#btn-guide', before: () => setTab('editor'), title: 'Writing your own?', body: '<p><b>Writing tips</b> shows how to set a pattern out, and what to write so parts are sewn on in the right place:</p><span class="eg">Sew the arms to the sides of the body <b>between Rnds 9 and 11</b>.</span>' },
     { target: '.actions', title: 'Already have a pattern?', body: '<p><b>Open a pattern</b> reads a PDF or a text file. It stays on your device, nothing is uploaded.</p><p>Not sure where to start? <b>Try an example</b> and change a number to see what happens.</p>' },
     { target: '.pane-view', before: () => setTab('view'), title: 'Watch it take shape', body: '<p>The model follows along as you type. Drag to turn it and scroll or pinch to zoom.</p><p>Click any stitch on the model to jump to the line it comes from.</p>' },
-    { target: '.outline', before: () => { setTab('editor'); ($('outline').parentElement as HTMLDetailsElement).open = true; }, title: 'Your stitch counts, checked', body: `<p>Every round is counted for you and compared with the number at the end of its line.</p><div class="dots-row">${DOT('ok', 'the count adds up')}${DOT('ambiguous', 'worth a second look')}${DOT('unreadable', 'we could not read this line')}</div><p class="muted small">Click a round to find it in your pattern.</p>` },
+    { target: '.outline', before: () => { setTab('editor'); ($('outline').parentElement as HTMLDetailsElement).open = true; }, title: 'Your stitch counts, checked', body: `<p>Every round is counted for you and compared with the number at the end of its line.</p><div class="dots-row">${DOT('ok', 'the count adds up')}${DOT('ambiguous', 'worth a second look')}${DOT('assumption', 'our best guess')}${DOT('unreadable', 'we could not read this line')}</div><p class="muted small">Click a round to find it in your pattern.</p>` },
     { target: '#btn-materials', title: 'Make it true to size', body: '<p>Under <b>Yarn &amp; hook</b>, say which yarn and hook you are using and how tightly you crochet. The finished size updates, and you can try out your own colours.</p><p class="muted small">You can replay this tour any time with “How it works”.</p>' },
   ], () => store.set('crochet3d.tour', 'seen'));
 }
