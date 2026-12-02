@@ -174,6 +174,25 @@ export function buildModel(pattern: Pattern, user: UserMaterials, warm?: Map<str
       const b = parentOf.get(id), a = b && parentOf.get(b.a);
       if (b && a && mine.has(a.a)) brace.push({ a: a.a, b: id, kind: 'into', rest: (a.rest + b.rest) * 0.95 });
     }
+    // pressed flat, its front and back layers lie against each other: tie each stitch of a round to
+    // the one facing it on the other layer. Held only by the pull towards its plane, a small pouch
+    // (a bee's wing) puffed back up into a lumpy ball as the smoothing evened it out.
+    const n = s.planeNormals.get(pi);
+    if (n) for (const r of pi.rows) {
+      if (r.row <= 0 || r.nodes.length < 4) continue;
+      const c = [0, 1, 2].map((k) => r.nodes.reduce((t, id) => t + s.pos[id * 3 + k], 0) / r.nodes.length);
+      const at = (id: number) => [0, 1, 2].map((k) => s.pos[id * 3 + k] - c[k]);
+      const off = (id: number) => { const v = at(id); return v[0] * n[0] + v[1] * n[1] + v[2] * n[2]; };
+      const dm = Math.max(1e-6, ...r.nodes.map((id) => Math.abs(off(id))));
+      const front = r.nodes.filter((id) => off(id) > dm * 0.2), back = r.nodes.filter((id) => off(id) < -dm * 0.2);
+      const flatAt = (id: number) => { const v = at(id), d = off(id); return [v[0] - n[0] * d, v[1] - n[1] * d, v[2] - n[2] * d]; };
+      for (const id of front) {
+        const p = flatAt(id);
+        let best = -1, bd = Infinity;
+        for (const q of back) { const v = flatAt(q); const d = (v[0] - p[0]) ** 2 + (v[1] - p[1]) ** 2 + (v[2] - p[2]) ** 2; if (d < bd) { bd = d; best = q; } }
+        if (best >= 0) brace.push({ a: id, b: best, kind: 'join', rest: Math.hypot(graph.nodes[id].h * 0.6, Math.sqrt(bd)) });
+      }
+    }
     stalks.push({ nodes: [], brace });
   }
   // fastened off and closed: the tail through the last round's front loops draws it together, so
@@ -193,7 +212,16 @@ export function buildModel(pattern: Pattern, user: UserMaterials, warm?: Map<str
   // the host with it. A bow tie sewn to a doll's chest tipped the whole doll forward this way.
   const held = new Set(sticks.filter((e) => e.stick! > 0).map((e) => `${e.a}:${e.b}`));
   const seams = s.seamEdges.filter((e) => e.stick === undefined && !held.has(`${e.a}:${e.b}`) && !held.has(`${e.b}:${e.a}`));
-  const all = [...graph.edges, ...cinch, ...seams, ...stalks.flatMap((q) => q.brace)];
+  // a flattened piece's first round is pressed flat round its ring too: the ring drawn tight holds
+  // it in a circle half as wide as the pressed round, and the round bunches up into lumps there
+  const pressed = new Set<number>();
+  for (const pi of graph.instances) if (pi.piece.flatten && pi.stuffed === 0 && pi.centre !== undefined) pressed.add(pi.centre);
+  const spokes = graph.edges.map((e) => {
+    if (e.kind !== 'ring' || !pressed.has(e.a)) return e;
+    const d = Math.hypot(s.pos[e.a * 3] - s.pos[e.b * 3], s.pos[e.a * 3 + 1] - s.pos[e.b * 3 + 1], s.pos[e.a * 3 + 2] - s.pos[e.b * 3 + 2]);
+    return { ...e, rest: Math.max(e.rest, d) };
+  });
+  const all = [...spokes, ...cinch, ...seams, ...stalks.flatMap((q) => q.brace)];
   const stick = new Float32Array(sticks.length * 3);
   sticks.forEach((e, i) => stick.set([e.a, e.b, e.stick!], i * 3));
   const beside = new Float32Array(sticks.length * 3);

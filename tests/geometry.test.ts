@@ -511,3 +511,102 @@ Do not stuff. Flatten the arm and sew to the side of the body.
     expect(arm.flatEdge).toBe(true);
   });
 });
+
+/** Spread of a set of stitches along its three main directions (largest first), from the 3×3 covariance. */
+function spreads(pos: Float32Array, ids: number[]): number[] {
+  const c = [0, 1, 2].map((k) => ids.reduce((a, id) => a + pos[id * 3 + k], 0) / ids.length);
+  let M = [0, 1, 2].map((i) => [0, 1, 2].map((j) => ids.reduce((a, id) => a + (pos[id * 3 + i] - c[i]) * (pos[id * 3 + j] - c[j]), 0) / ids.length));
+  const out: number[] = [];
+  for (let e = 0; e < 3; e++) {
+    let v = [1, 0.31, 0.17];
+    for (let t = 0; t < 200; t++) { const u = [0, 1, 2].map((i) => M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]); const n = Math.hypot(...u) || 1; v = u.map((x) => x / n); }
+    const l = [0, 1, 2].reduce((a, i) => a + v[i] * (M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]), 0);
+    out.push(Math.sqrt(Math.max(0, l)));
+    M = M.map((r, i) => r.map((x, j) => x - l * v[i] * v[j]));
+  }
+  return out;
+}
+
+describe('small pieces sewn on', () => {
+  it('a flattened wing on top of a head stays a flat pouch, not a lump', () => {
+    const { model, pos } = solve(`Bee
+Head
+Rnd 1: 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Rnd 3: (sc, inc) x6 (18)
+Rnd 4-6: sc around (18)
+Stuff firmly.
+Rnd 7: (sc, dec) x6 (12)
+Rnd 8: dec x6 (6)
+Fasten off.
+
+Wings (make 2)
+Rnd 1: 6 sc in MR (6)
+Rnd 2: (sc, inc) x3 (9)
+Rnd 3: sc around (9)
+Flatten, sew to the top of the head.
+`);
+    const wings = model.graph.instances.filter((pi) => /wing/i.test(pi.piece.name));
+    expect(wings.length).toBe(2);
+    for (const pi of wings) {
+      const [a, , c] = spreads(pos, pi.nodeIds.filter((id) => !model.graph.nodes[id].virtual));
+      // pressed flat: much thinner than it is wide (it puffed up into a ball before, about 1 : 1.4)
+      expect(c / a).toBeLessThan(0.4);
+    }
+  });
+
+  it('a thin tail sewn to the back hangs as an even tube, its rounds not bunched up', () => {
+    const { model, pos } = solve(fx('sleepy-cat.txt'));
+    const tail = model.graph.instances.find((pi) => /tail/i.test(pi.piece.name))!;
+    const { h } = model.sizing;
+    const cs = tail.rows.filter((r) => r.row > 0).map((r) => [0, 1, 2].map((k) => r.nodes.reduce((a, id) => a + pos[id * 3 + k], 0) / r.nodes.length));
+    for (let i = 1; i < cs.length; i++) {
+      // each round a round's height from the last (the end ones bunched to under half that before)
+      expect(Math.hypot(cs[i][0] - cs[i - 1][0], cs[i][1] - cs[i - 1][1], cs[i][2] - cs[i - 1][2])).toBeGreaterThan(h * 0.7);
+    }
+  });
+
+  it('a veil worked from part of its chain hangs down the back of the head from the bun', () => {
+    const { model, pos } = solve(`Bride
+Head
+Rnd 1: 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Rnd 3: (sc, inc) x6 (18)
+Rnd 4: (2 sc, inc) x6 (24)
+Rnd 5: (3 sc, inc) x6 (30)
+Rnd 6-11: sc around (30)
+Rnd 12: (3 sc, dec) x6 (24)
+Rnd 13: (2 sc, dec) x6 (18)
+Stuff firmly.
+Rnd 14: (sc, dec) x6 (12)
+Rnd 15: dec x6 (6)
+Fasten off.
+
+Bun
+Rnd 1: 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Rnd 3: (sc, inc) x6 (18)
+Rnd 4-5: sc around (18)
+Fasten off, leaving a long tail. Stuff lightly and sew the bun to the top of the head.
+
+Veil
+Ch 25. Crochet in rows.
+Row 1: start in third ch from hook, dc in next 7 st [7] Leave the remaining stitches unworked.
+Row 2: ch 3, turn, 3 dc in each st across [21]
+Row 3: ch 3, turn, 3 dc in each st across [63]
+Row 4-6: ch 3, turn, dc in each st across [63]
+Fasten off.
+Wrap the foundation chain of the veil around the bun.
+`);
+    const inst = (re: RegExp) => model.graph.instances.find((pi) => re.test(pi.piece.name))!;
+    const veil = inst(/veil/i), bun = inst(/bun/i), head = inst(/head/i);
+    const mean = (ids: number[], k: number) => ids.reduce((a, id) => a + pos[id * 3 + k], 0) / ids.length;
+    const last = veil.rows[veil.rows.length - 1].nodes;
+    // the last row hangs below the bun, behind the head (it ringed the hair like a hat band before)
+    expect(mean(last, 1)).toBeLessThan(mean(bun.nodeIds, 1) - model.sizing.h * 3);
+    expect(mean(last, 2)).toBeLessThan(mean(head.nodeIds, 2));
+    // and none of it comes round to the face
+    const hz = mean(head.nodeIds, 2);
+    expect(veil.rows.filter((r) => r.row > 0).flatMap((r) => r.nodes).filter((id) => pos[id * 3 + 2] > hz).length).toBe(0);
+  });
+});
