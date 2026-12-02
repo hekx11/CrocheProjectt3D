@@ -88,7 +88,13 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
   const instances: PieceInstance[] = [];
   const yarnColor = new Map(p.materials.yarns.map((y) => [y.id, y.color]));
 
+  const nameSeen = new Map<string, number>();
   for (const piece of p.pieces) {
+    // two pieces with the same name (two dolls' "Arm"s) need different keys, or the warm start
+    // puts the second on top of the first
+    const seen = nameSeen.get(piece.name) ?? 0;
+    nameSeen.set(piece.name, seen + 1);
+    const keyName = seen ? `${piece.name}#${seen + 1}` : piece.name;
     for (let inst = 0; inst < piece.quantity; inst++) {
       const pi: PieceInstance = {
         piece, inst, rows: [], nodeIds: [],
@@ -123,7 +129,7 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
             chain = [];
             const before = prevWork[prevWork.length - 1];
             for (let i = 0; i < part.n; i++) {
-              const id = add({ key: `${piece.name}:${inst}:base:${i}`, piece: piece.id, inst, row: 0, idx: i, u: i, type: 'ch', loop: 'both', w: sz.w, h: sz.h * 0.5, color: firstColor, yarn: firstYarn, line: piece.rows[0]?.line ?? -1, virtual: false });
+              const id = add({ key: `${keyName}:${inst}:base:${i}`, piece: piece.id, inst, row: 0, idx: i, u: i, type: 'ch', loop: 'both', w: sz.w, h: sz.h * 0.5, color: firstColor, yarn: firstYarn, line: piece.rows[0]?.line ?? -1, virtual: false });
               if (lastYarnNode >= 0) edges.push({ a: lastYarnNode, b: id, kind: 'yarn', rest: sz.w });
               lastYarnNode = id;
               chain.push(id);
@@ -152,7 +158,7 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
         // A foundation chain is as wide as the stitches worked into it; a narrower chain
         // gathers the first rows and the solver resolves the conflict by rippling the fabric.
         for (let i = 0; i < piece.start.n; i++) {
-          const id = add({ key: `${piece.name}:${inst}:0:${i}`, piece: piece.id, inst, row: 0, idx: i, u: i, type: 'ch', loop: 'both', w: sz.w, h: sz.h * 0.5, color: firstColor, yarn: firstYarn, line: row.line, virtual: false });
+          const id = add({ key: `${keyName}:${inst}:0:${i}`, piece: piece.id, inst, row: 0, idx: i, u: i, type: 'ch', loop: 'both', w: sz.w, h: sz.h * 0.5, color: firstColor, yarn: firstYarn, line: row.line, virtual: false });
           if (lastYarnNode >= 0) edges.push({ a: lastYarnNode, b: id, kind: 'yarn', rest: sz.w });
           lastYarnNode = id;
           row.nodes.push(id);
@@ -163,7 +169,7 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
         prevWork = [...row.nodes].reverse(); // worked back from the hook
       } else {
         ringMode = true;
-        pi.centre = add({ key: `${piece.name}:${inst}:ring`, piece: piece.id, inst, row: 0, idx: 0, u: 0, type: 'ring', loop: 'both', w: 0, h: 0, color: firstColor, yarn: firstYarn, line: piece.rows[0]?.line ?? -1, virtual: true });
+        pi.centre = add({ key: `${keyName}:${inst}:ring`, piece: piece.id, inst, row: 0, idx: 0, u: 0, type: 'ring', loop: 'both', w: 0, h: 0, color: firstColor, yarn: firstYarn, line: piece.rows[0]?.line ?? -1, virtual: true });
       }
 
       const edgeStart = edges.length;
@@ -193,7 +199,7 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
           const below = s.carry && s.targets.length ? nodes[prevWork[s.targets[0]]] : undefined;
           const hf = below ? 0.15 : s.type === 'ch' ? 0.5 : heightFactor(s.type, s.tension, s.loop);
           const id = add({
-            key: `${piece.name}:${inst}:${r.index}:${i}:${ex.stitches.length}`, piece: piece.id, inst, row: r.index, idx: i, u: piece.construction === 'rows' && r.index % 2 === 1 ? ex.stitches.length - 1 - i : i,
+            key: `${keyName}:${inst}:${r.index}:${i}:${ex.stitches.length}`, piece: piece.id, inst, row: r.index, idx: i, u: piece.construction === 'rows' && r.index % 2 === 1 ? ex.stitches.length - 1 - i : i,
             type: s.type, loop: s.loop, w: below ? below.w : sz.w * wf, h: sz.h * hf, color: below ? below.color : color, yarn: below ? below.yarn : yarn, line: r.line, virtual: false,
           });
           if (lastYarnNode >= 0) edges.push({ a: lastYarnNode, b: id, kind: 'yarn', rest: sz.w * wf });

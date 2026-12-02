@@ -262,6 +262,8 @@ function rebuild(force: boolean) {
   $('solving').hidden = false;
   job++;
   worker.postMessage({ type: 'start', job, input: model.solverInput, frames: 400 });
+  // positions from the previous job don't fit this model: don't let rememberPositions() read them
+  lastPos = null;
   onCursor();
 }
 
