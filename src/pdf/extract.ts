@@ -17,11 +17,23 @@ async function pdfjs(): Promise<PdfJs> {
   return lib;
 }
 
-export async function readPdfRuns(data: ArrayBuffer, lib?: PdfJs): Promise<{ pages: PageRuns[]; doc: any }> {
+/** Real patterns are a few dozen pages; reading thousands would freeze the tab. */
+export const MAX_PAGES = 80;
+
+export async function readPdfRuns(data: ArrayBuffer, lib?: PdfJs, onPage?: (i: number, n: number) => void): Promise<{ pages: PageRuns[]; doc: any; total: number }> {
   const m = lib ?? (await pdfjs());
-  const doc = await m.getDocument({ data: new Uint8Array(data) }).promise;
+  const task = m.getDocument({ data: new Uint8Array(data) });
+  let doc: any;
+  try {
+    doc = await task.promise;
+  } catch (err) {
+    task.destroy(); // a failed load would otherwise leave its worker running
+    throw friendly(err);
+  }
   const pages: PageRuns[] = [];
-  for (let i = 1; i <= doc.numPages; i++) {
+  const n = Math.min(doc.numPages, MAX_PAGES);
+  for (let i = 1; i <= n; i++) {
+    onPage?.(i, n);
     const page = await doc.getPage(i);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
@@ -30,13 +42,22 @@ export async function readPdfRuns(data: ArrayBuffer, lib?: PdfJs): Promise<{ pag
       .map((it) => ({ str: it.str as string, x: it.transform[4], y: vp.height - it.transform[5], w: it.width as number, size: Math.hypot(it.transform[0], it.transform[1]) }));
     pages.push({ runs, width: vp.width, height: vp.height });
   }
-  return { pages, doc };
+  return { pages, doc, total: doc.numPages };
 }
 
-export async function importPdf(file: File) {
+/** pdf.js errors are written for developers; say what happened in plain words. */
+function friendly(err: unknown): Error {
+  const name = (err as Error)?.name ?? '';
+  if (name === 'PasswordException') return new Error('this PDF is password-protected. Remove the password, or paste the pattern text instead');
+  if (name === 'InvalidPDFException' || name === 'MissingPDFException') return new Error('this file is not a readable PDF, it may be damaged');
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+export async function importPdf(file: File, onPage?: (i: number, n: number) => void) {
   const buf = await file.arrayBuffer();
-  const { pages, doc } = await readPdfRuns(buf);
+  const { pages, doc, total } = await readPdfRuns(buf, undefined, onPage);
   const result = layoutPages(pages);
+  if (total > pages.length) result.warnings.unshift(`Only the first ${pages.length} of ${total} pages were read.`);
   return { ...result, doc };
 }
 

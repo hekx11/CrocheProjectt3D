@@ -134,7 +134,7 @@ export function buildModel(pattern: Pattern, user: UserMaterials, warm?: Map<str
     const off = new Map<number, [number, number, number]>();
     graph.nodes.forEach((n) => {
       const q = warm.get(n.key);
-      if (q) off.set(n.id, [q[0] - s.pos[n.id * 3], q[1] - s.pos[n.id * 3 + 1], q[2] - s.pos[n.id * 3 + 2]]);
+      if (q && Number.isFinite(q[0]) && Number.isFinite(q[1]) && Number.isFinite(q[2])) off.set(n.id, [q[0] - s.pos[n.id * 3], q[1] - s.pos[n.id * 3 + 1], q[2] - s.pos[n.id * 3 + 2]]);
     });
     if (off.size > graph.nodes.length * 0.3) {
       // a new stitch (rows 31-35 added to a 30-row panel) moves with what it is worked into, or

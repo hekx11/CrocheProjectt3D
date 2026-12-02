@@ -50,7 +50,14 @@ export function renderOutline(el: HTMLElement, summary: HTMLElement, p: Pattern,
   el.innerHTML = parts.length
     ? LEGEND + parts.join('')
     : '<p class="muted empty">Nothing here yet. Type a round like <code>Rnd 1: 6 sc in MR (6)</code> above, or try an example.</p>';
-  el.querySelectorAll<HTMLElement>('[data-line]').forEach((li) => li.addEventListener('click', () => goto(+li.dataset.line!)));
+  el.querySelectorAll<HTMLElement>('[data-line]').forEach((li) => {
+    li.addEventListener('click', () => goto(+li.dataset.line!));
+    // reachable by keyboard too: Tab to a round, Enter jumps to its line
+    li.tabIndex = 0;
+    li.addEventListener('keydown', (e) => {
+      if (e.target === li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); goto(+li.dataset.line!); }
+    });
+  });
   el.querySelectorAll<HTMLElement>('[data-line-pick]').forEach((b) => b.addEventListener('click', (e) => {
     e.stopPropagation();
     const d = p.diagnostics.find((x) => x.line === +b.dataset.linePick! && x.readings);
@@ -58,6 +65,6 @@ export function renderOutline(el: HTMLElement, summary: HTMLElement, p: Pattern,
   }));
   const n = p.pieces.reduce((a, x) => a + x.quantity, 0);
   summary.innerHTML = p.pieces.length
-    ? `${n} ${n === 1 ? 'piece' : 'pieces'} · ${rowsTotal} ${p.pieces.every((x) => x.construction === 'rows') ? 'rows' : p.pieces.some((x) => x.construction === 'rows') ? 'rows and rounds' : 'rounds'} · ${sts} stitches <span class="badge ${issues.length ? 'check' : 'ok'}">${issues.length ? `${issues.length} to check` : 'all counts add up'}</span>`
+    ? `${n} ${n === 1 ? 'piece' : 'pieces'} · ${rowsTotal} ${p.pieces.every((x) => x.construction === 'rows') ? (rowsTotal === 1 ? 'row' : 'rows') : p.pieces.some((x) => x.construction === 'rows') ? 'rows and rounds' : rowsTotal === 1 ? 'round' : 'rounds'} · ${sts} ${sts === 1 ? 'stitch' : 'stitches'} <span class="badge ${issues.length ? 'check' : 'ok'}">${issues.length ? `${issues.length} to check` : 'all counts add up'}</span>`
     : '';
 }

@@ -14,8 +14,8 @@ export function startTour(steps: TourStep[], onDone: () => void = () => {}) {
   const root = document.createElement('div');
   root.className = 'tour';
   root.innerHTML = `<div class="tour-spot none"></div>
-    <div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title">
-      <div class="tour-step"></div><h2 id="tour-title"></h2><div class="tour-body"></div>
+    <div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-body">
+      <div class="tour-step"></div><h2 id="tour-title" aria-live="polite"></h2><div class="tour-body" id="tour-body"></div>
       <div class="tour-nav"><div class="tour-pips"></div><button type="button" class="tour-skip">Skip</button><button type="button" class="btn soft tour-back">Back</button><button type="button" class="btn primary tour-next">Next</button></div>
     </div>`;
   document.body.append(root);
@@ -27,9 +27,11 @@ export function startTour(steps: TourStep[], onDone: () => void = () => {}) {
   function place() {
     const s = steps[i];
     const el = s.target ? document.querySelector<HTMLElement>(s.target) : null;
+    // the target may sit in a row that scrolls sideways (the phone toolbar)
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const r = el?.getBoundingClientRect();
     const vw = innerWidth, vh = innerHeight, cw = card.offsetWidth, ch = card.offsetHeight, gap = 16, m = 12;
-    if (!r || !r.width) {
+    if (!r || !r.width || r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) {
       spot.className = 'tour-spot none';
       spot.removeAttribute('style');
       card.style.left = `${(vw - cw) / 2}px`;
@@ -49,8 +51,8 @@ export function startTour(steps: TourStep[], onDone: () => void = () => {}) {
     else if (vh - box.b >= ch + gap + m) [x, y] = [midX, box.b + gap];     // below
     else if (box.t >= ch + gap + m) [x, y] = [midX, box.t - gap - ch];     // above
     else [x, y] = [midX, (box.t + box.b) / 2 < vh / 2 ? vh - ch - m : m];  // no room: the emptier end of the screen
-    card.style.left = `${x}px`;
-    card.style.top = `${y}px`;
+    card.style.left = `${clampX(x)}px`;
+    card.style.top = `${clampY(y)}px`;
   }
 
   function show(n: number) {
@@ -74,7 +76,9 @@ export function startTour(steps: TourStep[], onDone: () => void = () => {}) {
     removeEventListener('resize', place);
     removeEventListener('keydown', onKey, true);
     root.remove();
-    before?.focus?.();
+    // after the first-visit tour nothing had focus: start in the pattern
+    if (before && before !== document.body) before.focus?.();
+    else document.querySelector<HTMLElement>('.cm-content')?.focus();
     onDone();
   }
   function onKey(e: KeyboardEvent) {

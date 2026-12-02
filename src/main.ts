@@ -44,7 +44,17 @@ const store = {
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---------------------------------------------------------------- 3D view
-const view = new CrochetView($('viewport'));
+// Without WebGL the pattern is still read and checked; only the preview is missing.
+const view: CrochetView = (() => {
+  try {
+    return new CrochetView($('viewport'));
+  } catch {
+    const p = Object.assign(document.createElement('p'), { className: 'gl-missing', textContent: 'The 3D preview needs WebGL, which is turned off or not available in this browser. Your pattern is still read and its counts checked.' });
+    $('viewport').append(p);
+    const fields: Record<string | symbol, unknown> = {};
+    return new Proxy(fields, { get: (t, k) => (k in t ? t[k] : () => {}) }) as unknown as CrochetView;
+  }
+})();
 const applyBg = () => view.setBackground(getComputedStyle(document.documentElement).getPropertyValue('--view-bg').trim() || '#efe8e0');
 applyBg();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyBg);
@@ -62,7 +72,15 @@ function syncMaterialsForm() {
   ($('m-h') as HTMLInputElement).value = user.scHeightMm ? String(user.scHeightMm) : '';
 }
 function readMaterialsForm() {
-  const num = (id: string) => { const v = parseFloat(($(id) as HTMLInputElement).value); return Number.isFinite(v) && v > 0 ? v : undefined; };
+  // keep values inside the field's own min/max, and show the value actually used
+  const num = (id: string) => {
+    const el = $(id) as HTMLInputElement;
+    const v = parseFloat(el.value);
+    if (!Number.isFinite(v) || v <= 0) { if (el.value) el.value = ''; return undefined; }
+    const c = Math.min(+el.max || Infinity, Math.max(+el.min || 0, v));
+    if (c !== v) el.value = String(c);
+    return c;
+  };
   const w = ($('m-weight') as HTMLSelectElement).value;
   user = {
     tension: ($('m-tension') as HTMLSelectElement).value as UserMaterials['tension'],
@@ -114,12 +132,17 @@ function showYarnColors() {
 const toggleMaterials = (open?: boolean) => {
   const p = $('materials');
   const show = open ?? p.hidden;
+  const wasOpen = !p.hidden;
   p.hidden = !show;
   $('btn-materials').setAttribute('aria-expanded', String(show));
+  // keyboard users land in the panel, and back on its button when it closes
+  if (show && !wasOpen) ($('m-tension') as HTMLElement).focus();
+  else if (!show && wasOpen && (p.contains(document.activeElement) || document.activeElement === document.body)) $('btn-materials').focus();
 };
 $('btn-materials').addEventListener('click', () => toggleMaterials());
 $('m-close').addEventListener('click', () => toggleMaterials(false));
-window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !$('materials').hidden) toggleMaterials(false); });
+// an open dialog (Writing tips, PDF) takes its own Escape; the panel behind it stays open
+window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !$('materials').hidden && !document.querySelector('dialog[open], .tour')) toggleMaterials(false); });
 
 // ---------------------------------------------------------------- solver worker
 const worker = new Worker(new URL('./geometry/solver.worker.ts', import.meta.url), { type: 'module' });
@@ -128,6 +151,8 @@ const STILL = /[?&]still\b/.test(location.search);
 let model: Model | null = null;
 let lastPos: Float32Array | null = null;
 let warm = new Map<string, [number, number, number]>();
+// a solver crash must not leave "Shaping your piece…" spinning for ever
+worker.onerror = (e) => { $('solving').hidden = true; console.error('The shape solver stopped:', e.message); };
 worker.onmessage = (e: MessageEvent<{ type: 'frame'; job: number; pos: Float32Array; done: boolean }>) => {
   if (e.data.job !== job || !model) return;
   lastPos = e.data.pos;
@@ -161,7 +186,7 @@ function rememberPositions() {
 // ---------------------------------------------------------------- editor
 const annotationDeco = new MatchDecorator({ regexp: /=>.*$/g, decoration: Decoration.mark({ class: 'cm-annotation' }) });
 const labelDeco = new MatchDecorator({
-  regexp: /^\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*\d+(?:\s*-\s*\d+)?\s*[:.]?|\d+(?:\s*-\s*\d+)?\s*[:.)])|[\[(]\d+[\])]/gim,
+  regexp: /^\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*\d+(?:\s*-\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*)?\d+)?\s*[:.]?|\d+(?:\s*-\s*\d+)?\s*[:.)])|[\[(]\d+[\])]/gim,
   decoration: (m) => Decoration.mark({ class: /^[\[(]/.test(m[0]) ? 'cm-count' : 'cm-rowlabel' }),
 });
 const decoPlugin = (md: MatchDecorator) => ViewPlugin.fromClass(class {
@@ -169,8 +194,6 @@ const decoPlugin = (md: MatchDecorator) => ViewPlugin.fromClass(class {
   constructor(v: EditorView) { this.decorations = md.createDeco(v); }
   update(u: ViewUpdate) { this.decorations = md.updateDeco(u, this.decorations); }
 }, { decorations: (v) => v.decorations });
-
-const activeLineDeco = Decoration.line({ class: 'cm-activeRow' });
 
 const initial = store.get('crochet3d.pattern') ?? bear;
 const editor = new EditorView({
@@ -183,6 +206,7 @@ const editor = new EditorView({
     placeholder('Type or paste your pattern here, for example:\nRnd 1: 6 sc in MR (6)'),
     EditorView.lineWrapping,
     lintGutter(),
+    EditorView.contentAttributes.of({ 'aria-label': 'Your pattern', 'aria-describedby': 'outline-summary' }),
     decoPlugin(annotationDeco),
     decoPlugin(labelDeco),
     EditorView.updateListener.of((u) => {
@@ -220,13 +244,25 @@ function rebuild(force: boolean) {
   if (!force && topology === lastTopology) return;
   lastTopology = topology;
   if (lastPos && model) rememberPositions();
-  if (!pattern.pieces.length) { $('size').textContent = 'Waiting for your pattern…'; $('size-source').textContent = ''; return; }
+  if (!pattern.pieces.length) {
+    job++; // frames still coming from the last solve are for a model that is gone
+    model = null;
+    lastPos = null;
+    view.clear();
+    $('solving').hidden = true;
+    $('size').textContent = 'Waiting for your pattern…';
+    $('size-source').textContent = '';
+    return;
+  }
   model = buildModel(pattern, user, warm);
   view.setModel(model);
+  view.highlight(-1); // the new mesh starts uncoloured; let onCursor below light the line again
   $('size-source').textContent = `Worked out from ${model.sizing.source}, ${model.sizing.fiber} yarn · one sc ≈ ${model.sizing.w.toFixed(1)} × ${model.sizing.h.toFixed(1)} mm`;
   $('solving').hidden = false;
   job++;
   worker.postMessage({ type: 'start', job, input: model.solverInput, frames: 400 });
+  // positions from the previous job don't fit this model: don't let rememberPositions() read them
+  lastPos = null;
   onCursor();
 }
 
@@ -255,11 +291,11 @@ view.onPick = (line) => {
   editor.dispatch({ selection: { anchor: l.from, head: l.to }, scrollIntoView: true });
   view.highlight(line);
 };
-void activeLineDeco;
 
 // ---------------------------------------------------------------- picking a reading
 /** Write the chosen reading on the line as "=> short syntax", so the text stays the single source of truth. */
 function pickReading(line: number, reading: string) {
+  if (line + 1 > editor.state.doc.lines) return; // the outline is a moment behind a deletion
   const l = editor.state.doc.line(line + 1);
   const ann = l.text.indexOf('=>');
   const body = (ann >= 0 ? l.text.slice(0, ann) : l.text).trimEnd();
@@ -276,6 +312,7 @@ ex.addEventListener('change', () => {
 });
 function setText(text: string) {
   editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
+  clearTimeout(timer); // the dispatch scheduled a rebuild; the one below does it now
   warm = new Map();
   lastPos = null;
   model = null;
@@ -288,7 +325,9 @@ $('btn-save').addEventListener('click', () => {
   const blob = new Blob([editor.state.doc.toString()], { type: 'text/plain' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${(pattern?.title ?? 'pattern').replace(/[^\w-]+/g, '-').toLowerCase()}.txt`;
+  // keep letters of any language ("Café" → café, "Мишка" → мишка), drop the rest
+  const slug = (pattern?.title ?? '').normalize('NFC').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '').toLowerCase();
+  a.download = `${slug || 'pattern'}.txt`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
@@ -298,31 +337,59 @@ $('file-any').addEventListener('change', async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = '';
   if (!f) return;
-  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await openPdf(f);
+  // go by the content, not the name: a PDF saved as .txt must not land in the editor as binary
+  const head = new TextDecoder().decode(await f.slice(0, 1024).arrayBuffer());
+  if (head.includes('%PDF-') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await openPdf(f);
   else setText(await f.text());
 });
 
 // PDF import with review step
+let pdfSeq = 0;
+let pdfDoc: any = null;
 async function openPdf(f: File) {
+  const seq = ++pdfSeq;
   const dlg = $('pdf-dialog') as HTMLDialogElement;
   const ta = $('pdf-textarea') as HTMLTextAreaElement;
+  const use = $('pdf-use') as HTMLButtonElement;
+  const cv = $('pdf-canvas') as HTMLCanvasElement;
   const warn = $('pdf-warnings');
-  ta.value = 'Reading your PDF…';
+  const done = () => { void pdfDoc?.loadingTask?.destroy(); pdfDoc = null; };
+  done();
+  ta.value = '';
+  ta.placeholder = 'Reading your PDF…';
+  use.disabled = true;
+  cv.width = cv.height = 0; // no page from the previous PDF
   warn.innerHTML = '';
-  dlg.showModal();
+  dlg.returnValue = '';
+  // set before awaiting, so a handler from an earlier import can never fire with this one's text
+  dlg.onclose = () => {
+    if (seq !== pdfSeq) return;
+    done();
+    if (dlg.returnValue === 'use' && ta.value.trim()) setText(ta.value);
+  };
+  if (!dlg.open) dlg.showModal();
   try {
-    const res = await importPdf(f);
+    const res = await importPdf(f, (i, n) => { if (seq === pdfSeq && n > 3) ta.placeholder = `Reading page ${i} of ${n}…`; });
+    if (seq !== pdfSeq || !dlg.open) { void res.doc.loadingTask?.destroy(); return; }
+    pdfDoc = res.doc;
     ta.value = res.text;
     for (const w of res.warnings) warn.append(Object.assign(document.createElement('li'), { textContent: w }));
-    const check = parsePattern(res.text);
-    const issues = check.diagnostics.filter((d) => d.severity !== 'info');
-    if (issues.length) warn.append(Object.assign(document.createElement('li'), { textContent: `${issues.length} line(s) need a look. They are underlined in your pattern after you use it.` }));
-    await renderPage(res.doc, res.bestPage, $('pdf-canvas') as HTMLCanvasElement, Math.min(420, window.innerWidth - 80));
+    // counting problems parses the whole text; skip it for huge imports, the editor shows them anyway
+    if (res.text.length < 60000) {
+      const issues = parsePattern(res.text).diagnostics.filter((d) => d.severity !== 'info');
+      if (issues.length) warn.append(Object.assign(document.createElement('li'), { textContent: `${issues.length} line(s) need a look. They are underlined in your pattern after you use it.` }));
+    }
+    use.disabled = false;
+    try {
+      await renderPage(res.doc, res.bestPage, cv, Math.min(420, window.innerWidth - 80));
+    } catch { /* the preview is optional; the text is already there */ }
   } catch (err) {
+    if (seq !== pdfSeq) return;
     ta.value = '';
-    warn.append(Object.assign(document.createElement('li'), { textContent: `Could not read this PDF (${(err as Error).message}). You can paste the pattern text instead.` }));
+    warn.append(Object.assign(document.createElement('li'), { textContent: `Could not read this PDF: ${(err as Error).message}. You can paste the pattern text instead.` }));
+  } finally {
+    if (seq === pdfSeq) { use.disabled = false; ta.placeholder = ''; }
   }
-  dlg.onclose = () => { if (dlg.returnValue === 'use' && ta.value.trim()) setText(ta.value); };
 }
 
 // mobile tabs
@@ -336,7 +403,11 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 // ---------------------------------------------------------------- writing guide
 const guide = $('guide') as HTMLDialogElement;
 $('btn-guide').addEventListener('click', () => { guide.returnValue = ''; guide.showModal(); guide.scrollTop = 0; });
-guide.addEventListener('click', (e) => { if (e.target === guide) guide.close(); }); // click outside the sheet
+// click outside the sheet (the dialog's own padding is inside it, so test the box, not the target)
+guide.addEventListener('click', (e) => {
+  const r = guide.getBoundingClientRect();
+  if (e.target === guide && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) guide.close();
+});
 guide.addEventListener('close', () => {
   if (guide.returnValue !== 'example') return;
   const mine = editor.state.doc.toString().trim();
@@ -354,7 +425,7 @@ function tour() {
     { target: '#btn-guide', before: () => setTab('editor'), title: 'Writing your own?', body: '<p><b>Writing tips</b> shows how to set a pattern out, and what to write so parts are sewn on in the right place:</p><span class="eg">Sew the arms to the sides of the body <b>between Rnds 9 and 11</b>.</span>' },
     { target: '.actions', title: 'Already have a pattern?', body: '<p><b>Open a pattern</b> reads a PDF or a text file. It stays on your device, nothing is uploaded.</p><p>Not sure where to start? <b>Try an example</b> and change a number to see what happens.</p>' },
     { target: '.pane-view', before: () => setTab('view'), title: 'Watch it take shape', body: '<p>The model follows along as you type. Drag to turn it and scroll or pinch to zoom.</p><p>Click any stitch on the model to jump to the line it comes from.</p>' },
-    { target: '.outline', before: () => { setTab('editor'); ($('outline').parentElement as HTMLDetailsElement).open = true; }, title: 'Your stitch counts, checked', body: `<p>Every round is counted for you and compared with the number at the end of its line.</p><div class="dots-row">${DOT('ok', 'the count adds up')}${DOT('ambiguous', 'worth a second look')}${DOT('unreadable', 'we could not read this line')}</div><p class="muted small">Click a round to find it in your pattern.</p>` },
+    { target: '.outline', before: () => { setTab('editor'); ($('outline').parentElement as HTMLDetailsElement).open = true; }, title: 'Your stitch counts, checked', body: `<p>Every round is counted for you and compared with the number at the end of its line.</p><div class="dots-row">${DOT('ok', 'the count adds up')}${DOT('ambiguous', 'worth a second look')}${DOT('assumption', 'our best guess')}${DOT('unreadable', 'we could not read this line')}</div><p class="muted small">Click a round to find it in your pattern.</p>` },
     { target: '#btn-materials', title: 'Make it true to size', body: '<p>Under <b>Yarn &amp; hook</b>, say which yarn and hook you are using and how tightly you crochet. The finished size updates, and you can try out your own colours.</p><p class="muted small">You can replay this tour any time with “How it works”.</p>' },
   ], () => store.set('crochet3d.tour', 'seen'));
 }

@@ -43,20 +43,28 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
     if (pageSegs.length < 3) emptyPages.push(pi + 1);
   });
   // A photo page between text pages is normal; only warn when most of the document has no text.
-  if (emptyPages.length > pages.length / 2) for (const n of emptyPages) warnings.push(`Page ${n} has almost no text (scanned image?). Type those parts in by hand, or use text recognition when it is available.`);
+  if (emptyPages.length === pages.length) warnings.push('This PDF has no text to read (it is probably a scan or photo). Type the pattern in by hand instead.');
+  else if (emptyPages.length > pages.length / 2) warnings.push(`${pageList(emptyPages)} ${emptyPages.length > 1 ? 'have' : 'has'} almost no text (scanned images?). Type those parts in by hand.`);
 
-  // 2. strip running headers/footers (same text at ~same y on ≥ half the pages)
+  // 2. strip running headers/footers: the same text (page numbers aside) in the top or bottom
+  // margin on at least half the pages. Rows are never headers, even when two pieces start alike.
   if (pages.length >= 2) {
-    const freq = new Map<string, number>();
+    const pageNo = /^(?:page\s*)?\d+(?:\s*(?:of|\/)\s*\d+)?$|\bpage\s*\d+/i;
+    const key = (s: Seg) => `${pageNo.test(s.text) ? s.text.replace(/\d+/g, '#') : s.text}@${Math.round(s.y / 12)}`;
+    const inMargin = (s: Seg) => s.y < pages[s.page].height * 0.12 || s.y > pages[s.page].height * 0.88;
+    const pagesWith = new Map<string, Set<number>>();
     for (const s of segs) {
-      const k = `${s.text}@${Math.round(s.y / 12)}`;
-      freq.set(k, (freq.get(k) ?? 0) + 1);
+      if (!inMargin(s)) continue;
+      const k = key(s);
+      if (!pagesWith.has(k)) pagesWith.set(k, new Set());
+      pagesWith.get(k)!.add(s.page);
     }
-    for (const s of segs) if ((freq.get(`${s.text}@${Math.round(s.y / 12)}`) ?? 0) >= Math.max(2, pages.length / 2)) s.used = true;
+    const need = Math.max(2, Math.ceil(pages.length / 2));
+    for (const s of segs) if (inMargin(s) && !INLINE_ROW.test(s.text) && (pagesWith.get(key(s))?.size ?? 0) >= need) s.used = true;
   }
 
   // 3. find label column per page and pair labels with instruction lines
-  type Item = { page: number; y: number; text: string; kind: 'row' | 'other'; size: number; x: number; ord?: number };
+  type Item = { page: number; y: number; text: string; kind: 'row' | 'other'; size: number; x: number; ord?: number; band?: number };
   const items: Item[] = [];
   const bodySize = median(segs.filter((s) => !s.used).map((s) => s.size));
   let rows = 0;
@@ -73,9 +81,18 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
       if (g && c - (g[g.length - 1].x + g[g.length - 1].right) / 2 < 16) g.push(l);
       else groups.push([l]);
     }
-    let col: Seg[] = [];
-    for (const v of groups) if (v.length > col.length) col = v;
-    if (col.length >= 3) {
+    let main: Seg[] = [];
+    for (const v of groups) if (v.length > main.length) main = v;
+    // Tables side by side: another label column counts when most of its labels have a cell to
+    // their right (a stitch-count column at the far right has none).
+    const hasCell = (l: Seg) => ps.some((s) => s !== l && s.x > l.right + 8 && Math.abs(s.y - l.y) < 0.6 * l.size && !LABEL.test(s.text));
+    const cols = main.length >= 3 ? groups.filter((g) => g === main || (g.length >= 3 && g.filter(hasCell).length >= g.length / 2)) : [];
+    const colX = cols.map((g) => Math.min(...g.map((l) => l.x)));
+    const order = cols.map((_, i) => i).sort((a, b) => colX[a] - colX[b]);
+    const bandOf = (x: number) => order.reduce((b, ci, k) => (x >= colX[ci] - 20 ? k : b), 0);
+    for (const [k, ci] of order.entries()) {
+      const col = cols[ci];
+      const nextX = k + 1 < order.length ? colX[order[k + 1]] : Infinity;
       col.sort((a, b) => a.y - b.y);
       const labelRight = Math.max(...col.map((l) => l.right));
       for (let i = 0; i < col.length; i++) {
@@ -83,7 +100,7 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
         const up = i > 0 ? (col[i - 1].y + l.y) / 2 : l.y - 1.5 * l.size;
         const down = i < col.length - 1 ? (col[i + 1].y + l.y) / 2 : l.y + 2.5 * l.size;
         const parts = ps
-          .filter((s) => !s.used && s !== l && s.x > labelRight + 8 && s.y >= up - 0.5 && s.y < down && Math.abs(s.y - l.y) < 2.6 * l.size && s.size <= Math.max(l.size, bodySize) * 1.04)
+          .filter((s) => !s.used && s !== l && s.x > labelRight + 8 && s.right <= nextX - 4 && s.y >= up - 0.5 && s.y < down && Math.abs(s.y - l.y) < 2.6 * l.size && s.size <= Math.max(l.size, bodySize) * 1.04)
           .sort((a, b) => a.y - b.y || a.x - b.x);
         // stop at headings / centred text that is clearly not part of the cell
         const instr = parts.map((p) => p.text).join(' ');
@@ -92,13 +109,14 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
         l.used = true;
         const m = LABEL.exec(l.text)!;
         const label = m[2] ? `Rnds ${m[1]}-${m[2]}` : `Rnd ${m[1]}`;
-        items.push({ page: pi, y: l.y, text: `${label}: ${instr}`, kind: 'row', size: l.size, x: l.x });
+        items.push({ page: pi, y: l.y, text: `${label}: ${instr}`, kind: 'row', size: l.size, x: l.x, band: k });
         rows++;
       }
-      if (col.length > bestRows) { bestRows = col.length; bestPage = pi; }
     }
-    if (col.length >= 3) {
-      for (const s of ps) if (!s.used) items.push({ page: pi, y: s.y, text: s.text, kind: 'other', size: s.size, x: s.x });
+    if (cols.length) {
+      const n = cols.reduce((t, c) => t + c.length, 0);
+      if (n > bestRows) { bestRows = n; bestPage = pi; }
+      for (const s of ps) if (!s.used) items.push({ page: pi, y: s.y, text: s.text, kind: 'other', size: s.size, x: s.x, band: bandOf(s.x) });
       return;
     }
     // Prose layout: rows are written inline ("Rnd 3: sc around"). Read column by column and
@@ -109,7 +127,7 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
       items.push({ page: pi, y: s.y, text: s.text, kind: row ? 'row' : 'other', size: s.size, x: s.x, ord: items.length });
     }
   });
-  items.sort((a, b) => a.page - b.page || (a.ord != null && b.ord != null ? a.ord - b.ord : a.y - b.y));
+  items.sort((a, b) => a.page - b.page || (a.ord != null && b.ord != null ? a.ord - b.ord : (a.band ?? 0) - (b.band ?? 0) || a.y - b.y));
 
   // 4. classify the rest; keep title, materials, headings and notes inside the pattern zone
   const firstRow = items.findIndex((i) => i.kind === 'row');
@@ -122,7 +140,10 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
   let abbrevPage = -1;
   items.forEach((it, idx) => {
     if (it.kind === 'row') { inAbbrev = false; out.push(it.text); return; }
-    if (inAbbrev && (it.page !== abbrevPage || /pattern|instructions/i.test(it.text))) inAbbrev = false;
+    // the key ends at a new page, an "Instructions" line, or a heading (larger type, or a short
+    // line right before the first row of a part)
+    if (inAbbrev && (it.page !== abbrevPage || /pattern|instructions/i.test(it.text) || it.size > bodySize * 1.03 ||
+      (items[idx + 1]?.kind === 'row' && !STITCH_ABBR.test(it.text) && it.text.split(' ').length <= 4))) inAbbrev = false;
     const t = it.text;
     if (it.page === 0 && it.size >= titleSize * 0.95) return;
     if (BOILER.test(t)) return;
@@ -133,7 +154,9 @@ export function layoutPages(pages: PageRuns[]): { text: string; rows: number; wa
       if (STITCH_ABBR.test(t) || t.split(' ').length <= 3) return;
       inAbbrev = false;
     }
-    if (firstRow < 0 || idx < firstRow) {
+    // no rows at all: keep the text as it is so it can be labelled by hand
+    if (firstRow < 0) { out.push(t); return; }
+    if (idx < firstRow) {
       const nearFirst = firstRow >= 0 && it.page === items[firstRow].page && items[firstRow].y - it.y < it.size * 8;
       if (nearFirst && !/^written pattern$|^pattern$|^instructions$/i.test(t)) { out.push('', t); return; }
       if (MATERIAL.test(t) || /^stuff\b/i.test(t)) out.push(t);
@@ -175,7 +198,7 @@ function proseLines(ps: Seg[], width: number): Seg[] {
         // a soft wrap: the line ran to the column edge and the sentence goes on (a new sentence
         // after "… [24]" or "… stitch." starts a new line of its own)
         const wrap = cur && s.size === cur.size && s.y - cur.y < 1.9 * s.size && (Math.abs(s.x - cur.x) < 1.2 * s.size || (/^[-•✓➝→*]\s/.test(cur.text) && s.x > cur.x && s.x - cur.x < 4 * s.size)) &&
-          (cur.right > right - 5 * s.size || /^[a-z]/.test(s.text) || /(?:\b(?:and|or|of|the|a|an|between|to|with|in|on|from)|,)$/i.test(cur.text)) && !/[:]$/.test(cur.text) && !INLINE_ROW.test(s.text) && !/^[-•✓➝→*]\s/.test(s.text) &&
+          (cur.right > right - 5 * s.size || /^[a-z]/.test(s.text) || /(?:\b(?:and|or|of|the|a|an|between|to|with|in|on|from)|,)$/i.test(cur.text)) && !/[:]$/.test(cur.text) && !INLINE_ROW.test(s.text) && !/^[-•✓➝→*]\s/.test(s.text) && !/^[A-Z][\w ]{0,20}:/.test(s.text) &&
           !(/[.!?\])]$/.test(cur.text) && /^[A-Z]/.test(s.text));
         if (cur && wrap) {
           cur.text += (cur.text.endsWith('-') && /^[a-z]/.test(s.text) ? '' : ' ') + s.text;
@@ -219,6 +242,18 @@ function match(w: string, cand: string): string {
   const upper = w.replace(/\u0000/g, '') === w.replace(/\u0000/g, '').toUpperCase();
   const c = cand.slice(0, w.length);
   return upper ? c.toUpperCase() : c[0].toUpperCase() + c.slice(1);
+}
+
+/** "Page 3", "Pages 2–5", "Pages 1, 4–6" */
+function pageList(n: number[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < n.length; i++) {
+    let j = i;
+    while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
+    parts.push(j > i ? `${n[i]}–${n[j]}` : `${n[i]}`);
+    i = j;
+  }
+  return `${n.length > 1 ? 'Pages' : 'Page'} ${parts.join(', ')}`;
 }
 
 function median(v: number[]): number {
