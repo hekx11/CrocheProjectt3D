@@ -1,0 +1,43 @@
+Banded mouse
+Hook: 3.5 mm, worsted acrylic, 9 mm safety eyes
+Body color: tan
+Color B: pink
+Band color: white
+
+BODY
+Rnd 1: In body color, 6 sc in MR (6)
+Rnd 2: (sc, inc) x3 (9)
+Rnd 3: (2 sc, inc) x3 (12)
+Rnd 4: (sc, inc) x6 (18)
+Rnd 5: (2 sc, inc) x6 (24)
+Rnds 6-8: sc around (24)
+Insert safety eyes between Rnds 4 and 5, 4 sts apart.
+Change to band color.
+Rnd 9: (3 sc, inc) x6 (30)
+Rnds 10-12: sc around (30)
+Change to body color.
+Rnds 13-16: sc around (30)
+Rnd 17: (3 sc, dec) x6 (24)
+Stuff the body.
+Rnd 18: (2 sc, dec) x6 (18)
+Rnd 19: (sc, dec) x6 (12)
+Rnd 20: dec x6 (6)
+Fasten off and close the hole.
+
+Ears: Make 2 in color B
+Rnd 1: 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Fasten off, leaving a long tail for sewing. Sew to the top of the head between Rnds 4 and 5.
+
+Front legs: Make 2
+In color B:
+Rnd 1: 5 sc in MR (5)
+Rnd 2: sc around (5)
+Change to band color.
+Rnds 3-5: sc around (5)
+Fasten off. Sew to the band, 5 sts apart.
+
+Tail: Start in color B
+Rnd 1: 4 sc in MR (4)
+Rnds 2-12: sc around (4)
+Fasten off. Sew to the back of the body at Rnd 17.

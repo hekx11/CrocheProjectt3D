@@ -1,0 +1,12 @@
+Peppermint swirl coaster
+Hook: 4 mm, worsted cotton
+Color A: red
+Color B: white
+
+Rnd 1: In MR, (sc with A, sc with B) x4 (8)
+Rnd 2: (with A: inc; with B: inc) x4 (16)
+Rnd 3: with B: sc; (with A: inc, sc; with B: inc, sc) x3; with A: inc, sc; with B: inc (24)
+Rnd 4: with B: 2 sc; (with A: inc, 2 sc; with B: inc, 2 sc) x3; with A: inc, 2 sc; with B: inc (32)
+Rnd 5: with B: 3 sc; (with A: inc, 3 sc; with B: inc, 3 sc) x3; with A: inc, 3 sc; with B: inc (40)
+Rnd 6: with B: 4 sc; (with A: inc, 4 sc; with B: inc, 4 sc) x3; with A: inc, 4 sc; with B: inc (48)
+With A, sl st in next st. Fasten off.

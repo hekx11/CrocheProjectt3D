@@ -14,6 +14,10 @@ export interface Yarn {
   id: string;
   label: string;
   color: string; // css hex
+  /** A role the pattern names instead of a colour ("MC", "Color A", "Body color"); label is how it is written. */
+  role?: boolean;
+  /** The real colour the pattern gives a role ("Color A: red"), when it gives one. */
+  hint?: string;
   weight?: number; // Craft Yarn Council 0..7
   fiber?: string;
 }
@@ -49,13 +53,14 @@ export type Target =
 
 export type Op =
   /** carry: a stitch a part round left unworked, passed on to the next round (no new height). */
-  | { kind: 'stitch'; type: StitchType; target: Target; loop: Loop; tension: number; consumes: number; src: Span; carry?: boolean }
+  /** yarn: the yarn id this stitch is worked in when the row names one mid-row ("with CC: inc x10"). */
+  | { kind: 'stitch'; type: StitchType; target: Target; loop: Loop; tension: number; consumes: number; src: Span; carry?: boolean; yarn?: string }
   | { kind: 'skip'; n: number; src: Span }
   /** times: a count, 'around' (until the previous row runs out), { leave: n } (until n stitches remain)
    *  or { leave: 0, ofType } ("dc in each dc": across the run of that stitch, up to a corner). */
   | { kind: 'repeat'; ops: Op[]; times: number | 'around' | { leave: number; ofType?: StitchType }; src: Span }
   /** "increase/decrease k stitches evenly": spread k inc/dec over what is left of the previous row. */
-  | { kind: 'evenly'; change: 'inc' | 'dec'; k: number; stitch: StitchType; loop: Loop; tension: number; src: Span }
+  | { kind: 'evenly'; change: 'inc' | 'dec'; k: number; stitch: StitchType; loop: Loop; tension: number; src: Span; yarn?: string }
   | { kind: 'turning-ch'; n: number; src: Span }
   /** "working on the other side of the chain": the stitches after it go back along the foundation
    *  chain's other side, so a round goes all the way round the chain (an oval). */
@@ -68,7 +73,10 @@ export interface RowDef {
   ops: Op[];
   expectedCount?: { n: number; unit: string };
   computedCount: number;
+  /** The yarn the row is worked in (its first stitch's yarn when the row changes colour part way). */
   yarnId: string;
+  /** The yarn of each stitch, in work order, when the row changes colour part way ("with CC: 10 sc; with MC: 20 sc"). */
+  stitchYarns?: string[];
   join: boolean;
   turn: boolean;
   line: number; // 0-based editor line
@@ -153,7 +161,7 @@ export type BasePart =
 
 export interface Diagnostic {
   severity: 'error' | 'warning' | 'info';
-  code: 'count-mismatch' | 'words-mismatch' | 'unknown-token' | 'ambiguous' | 'row-sequence' | 'unresolved-reference' | 'assumption';
+  code: 'count-mismatch' | 'words-mismatch' | 'unknown-token' | 'ambiguous' | 'row-sequence' | 'unresolved-reference' | 'assumption' | 'unknown-yarn';
   message: string;
   line: number;
   src: Span;

@@ -1,0 +1,19 @@
+Six-colour beach ball
+Hook: 3.5 mm, worsted
+MC: white
+CC1: red
+CC2: yellow
+CC3: blue
+CC4: green
+CC5: orange
+
+Rnd 1: With MC, 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Rnd 3: with MC: sc, inc; with CC1: sc, inc; with CC2: sc, inc; with CC3: sc, inc; with CC4: sc, inc; with CC5: sc, inc (18)
+Rnd 4: with MC: 2 sc, inc; with CC1: 2 sc, inc; with CC2: 2 sc, inc; with CC3: 2 sc, inc; with CC4: 2 sc, inc; with CC5: 2 sc, inc (24)
+Rnds 5-8: with MC: 4 sc; with CC1: 4 sc; with CC2: 4 sc; with CC3: 4 sc; with CC4: 4 sc; with CC5: 4 sc (24)
+Rnd 9: with MC: 2 sc, dec; with CC1: 2 sc, dec; with CC2: 2 sc, dec; with CC3: 2 sc, dec; with CC4: 2 sc, dec; with CC5: 2 sc, dec (18)
+Stuff firmly.
+Rnd 10: With MC, (sc, dec) x6 (12)
+Rnd 11: dec x6 (6)
+Fasten off and close the hole.

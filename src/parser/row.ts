@@ -7,6 +7,8 @@ export interface RowParse {
   ops: Op[];
   expectedCount?: { n: number; unit: string };
   colorChange?: string; // colour name
+  /** the instruction named yarns (@y/@p tokens from markYarns) */
+  yarnMarks?: boolean;
   join: boolean;
   turn: boolean;
   fastenOff: boolean;
@@ -29,7 +31,7 @@ type Tok = { t: string; i: number };
 
 function tokenize(s: string): Tok[] {
   const out: Tok[] = [];
-  const re = /\d+|[a-z][a-z0-9\-']*|[()\[\],;*x]/g;
+  const re = /@[yp]\d+|\d+|[a-z][a-z0-9\-']*|[()\[\],;*x]/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) out.push({ t: m[0], i: m.index });
   return out;
@@ -65,7 +67,7 @@ export function extractCount(s: string): { rest: string; count?: { n: number; un
 }
 
 /** Parse a normalised instruction into ops. */
-export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChIsTurning: boolean; src: Span; groupsInOne?: boolean }): RowParse {
+export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChIsTurning: boolean; src: Span; groupsInOne?: boolean; yarns?: string[] }): RowParse {
   const res: RowParse = {
     ops: [], join: false, turn: false, fastenOff: false, tail: false, close: false,
     assumptions: [], ignored: [], unreadable: false,
@@ -164,9 +166,15 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
   let nestedAround = false;
   let depth = 0;
 
-  const mk = (type: StitchType, target: Target, loop: Loop, tension: number, consumes = 1): Op => ({
-    kind: 'stitch', type, target, loop, tension, consumes, src: opts.src,
-  });
+  // the yarn named last in the row ("with CC: …"): stamped on every stitch made after it
+  let curYarn: string | undefined;
+  const yarnTok = (t?: string): string | undefined => (t && /^@[yp]\d+$/.test(t) ? opts.yarns?.[+t.slice(2)] : undefined);
+  const mk = (type: StitchType, target: Target, loop: Loop, tension: number, consumes = 1): Op => (curYarn
+    ? { kind: 'stitch', type, target, loop, tension, consumes, src: opts.src, yarn: curYarn }
+    : { kind: 'stitch', type, target, loop, tension, consumes, src: opts.src });
+  /** "3 dc red", "sc in next 3 sts with A": the phrase just read is in that yarn. */
+  const stamp = (ops: Op[], yarn: string): Op[] => ops.map((o) =>
+    o.kind === 'stitch' || o.kind === 'evenly' ? { ...o, yarn } : o.kind === 'repeat' ? { ...o, ops: stamp(o.ops, yarn) } : o);
 
   type Rep = number | 'around' | { leave: number; ofType?: StitchType };
   function readRep(): Rep | null {
@@ -208,7 +216,18 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
       if (close && t === close) { pos++; return ops; }
       if (t === ')' || t === ']') { pos++; if (!close) { res.ignored.push(t!); continue; } return ops; }
       if (t === ',' || t === ';' || t === 'and') { pos++; continue; }
-      const item = parseItem();
+      if (t!.startsWith('@')) {
+        // a yarn named before the stitches it is for (a stray postfix one too)
+        pos++;
+        const y = yarnTok(t);
+        if (y) { curYarn = y; res.yarnMarks = true; }
+        continue;
+      }
+      let item = parseItem();
+      if (item && peek()?.startsWith('@p')) {
+        const y = yarnTok(next());
+        if (y) { item = stamp(item, y); curYarn = y; res.yarnMarks = true; }
+      }
       if (item) ops.push(...item);
       else {
         const w = next()!;
@@ -439,7 +458,7 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
     const e = evenly as { change: 'inc' | 'dec'; k: number };
     const base = findBase(ops);
     ops = ops.filter((o) => !(o.kind === 'repeat' && o.times === 'around'));
-    ops.push({ kind: 'evenly', change: e.change, k: e.k, stitch: base?.type && base.type !== 'ch' ? base.type : 'sc', loop: base?.loop ?? rowLoop, tension: base?.tension ?? 1, src: opts.src });
+    ops.push({ kind: 'evenly', change: e.change, k: e.k, stitch: base?.type && base.type !== 'ch' ? base.type : 'sc', loop: base?.loop ?? rowLoop, tension: base?.tension ?? 1, src: opts.src, ...(base?.yarn ? { yarn: base.yarn } : {}) });
   }
 
   // A leading "ch N" in rows / joined rounds is a turning or starting chain.
@@ -452,8 +471,8 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
 
   res.ops = ops;
   const meaningful = ops.some((o) => o.kind !== 'turning-ch');
-  if (!meaningful && !res.colorChange && !res.fastenOff && !res.join && !res.turn) res.unreadable = true;
-  if (!meaningful && (res.colorChange || res.join)) res.unreadable = ops.length === 0 && !res.turn && !res.join;
+  if (!meaningful && !res.colorChange && !res.yarnMarks && !res.fastenOff && !res.join && !res.turn) res.unreadable = true;
+  if (!meaningful && (res.colorChange || res.yarnMarks || res.join)) res.unreadable = ops.length === 0 && !res.turn && !res.join && !res.yarnMarks && !res.colorChange;
   return res;
 }
 
@@ -493,6 +512,8 @@ export interface ProducedStitch {
   ring: boolean;
   isChain: boolean;
   carry?: boolean;
+  /** the yarn named for this stitch in the row, if any */
+  yarn?: string;
   /** Worked back along a chain made in this same row (a leaf, a spike, a petal): the index of that
    *  chain stitch in this row. Not a stitch of the row for counting. */
   onChain?: number;
@@ -542,11 +563,12 @@ export function execute(ops: Op[], prevCount: number, ringMode: boolean, prevTyp
         const rem = ringMode ? 0 : Math.max(0, N - p);
         const per = op.change === 'inc' ? 1 : 2;
         const plain = Math.max(0, rem - op.k * per);
+        const y = op.yarn ? { yarn: op.yarn } : {};
         const unit = (n: number): Op[] => [
-          ...Array.from({ length: n }, (): Op => ({ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src })),
+          ...Array.from({ length: n }, (): Op => ({ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src, ...y })),
           ...(op.change === 'inc'
-            ? [{ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src }, { kind: 'stitch', type: op.stitch, target: { kind: 'same' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src }] as Op[]
-            : [{ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 2, src: op.src }] as Op[]),
+            ? [{ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src, ...y }, { kind: 'stitch', type: op.stitch, target: { kind: 'same' }, loop: op.loop, tension: op.tension, consumes: 1, src: op.src, ...y }] as Op[]
+            : [{ kind: 'stitch', type: op.stitch, target: { kind: 'next' }, loop: op.loop, tension: op.tension, consumes: 2, src: op.src, ...y }] as Op[]),
         ];
         for (let i = 0; i < op.k; i++) run(unit(Math.floor(((i + 1) * plain) / op.k) - Math.floor((i * plain) / op.k)), guard);
         continue;
@@ -579,6 +601,7 @@ export function execute(ops: Op[], prevCount: number, ringMode: boolean, prevTyp
         continue;
       }
       const st: ProducedStitch = { type: op.type, loop: op.loop, tension: op.tension, targets: [], ring: false, isChain: op.type === 'ch', carry: op.carry };
+      if (op.yarn) st.yarn = op.yarn;
       const t = op.target;
       // "ch 4, sl st in 2nd ch from hook, sc in next ch, hdc in next ch": back along the chain just made
       if (t.kind === 'ch-from-hook' && out.length) {

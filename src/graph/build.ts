@@ -194,7 +194,10 @@ export function buildGraph(p: Pattern, sz: Sizing): StitchGraph {
           const hf = below ? 0.15 : s.type === 'ch' ? 0.5 : heightFactor(s.type, s.tension, s.loop);
           const id = add({
             key: `${piece.name}:${inst}:${r.index}:${i}:${ex.stitches.length}`, piece: piece.id, inst, row: r.index, idx: i, u: piece.construction === 'rows' && r.index % 2 === 1 ? ex.stitches.length - 1 - i : i,
-            type: s.type, loop: s.loop, w: below ? below.w : sz.w * wf, h: sz.h * hf, color: below ? below.color : color, yarn: below ? below.yarn : yarn, line: r.line, virtual: false,
+            type: s.type, loop: s.loop, w: below ? below.w : sz.w * wf, h: sz.h * hf,
+            // a row can change yarn part way ("with CC: 10 sc; with MC: 20 sc"): each stitch its own
+            color: below ? below.color : s.yarn && yarnColor.has(s.yarn) ? yarnColor.get(s.yarn)! : color,
+            yarn: below ? below.yarn : s.yarn && yarnColor.has(s.yarn) ? s.yarn : yarn, line: r.line, virtual: false,
           });
           if (lastYarnNode >= 0) edges.push({ a: lastYarnNode, b: id, kind: 'yarn', rest: sz.w * wf });
           lastYarnNode = id;
