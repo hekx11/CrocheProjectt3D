@@ -21,6 +21,8 @@ export interface RowParse {
   /** Repeat count came from "N times" after "rep from *" (could mean N or N+1). */
 }
 
+/** No row makes more stitches than the executor's guard lets through; bigger numbers are typos. */
+const MAX_N = 20000;
 const STITCHES = new Set(['ch', 'slst', 'sc', 'hdc', 'dc', 'tr', 'dtr', 'inc', 'dec']);
 const FILLER = new Set([
   'work', 'make', 'do', 'then', 'the', 'a', 'an', 'and', 'of', 'to', 'it', 'them', 'each', 'one', 'more', 'continue',
@@ -95,6 +97,8 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
   };
   const colorNames = Object.keys(COLORS).sort((a, b) => b.length - a.length).join('|');
   take(new RegExp(`(?:change (?:color |yarn )?to|switch to|join|with|using)\\s+(${colorNames})(\\s+colou?r)?(\\s+yarn)?`), (m) => (res.colorChange = m[1]));
+  // "join new yarn and sc around", "attach the yarn": the yarn is attached, the round is not joined
+  take(/\b(?:join|attach)\s+(?:the\s+|a\s+|your\s+)?(?:new\s+)?(?:yarn|colou?r)\b(?:\s+(?:and|,))?/, () => {});
   take(/fasten off.*$/, (m) => {
     res.fastenOff = true;
     if (/tail|sew/.test(m[0])) res.tail = true;
@@ -109,7 +113,7 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
   take(/(?:,\s*)?(?:ending with\s+)?(?:join(?:ing)?\s+(?:with\s+)?(?:a\s+)?)?slst\s+(?:in|to)\s+(?:the\s+)?(?:top|base|first|beg|beginning)\b[^,;]*/, () => (res.join = true));
   take(/\bjoin(?:ing)?\b(?:\s+with\s+(?:a\s+)?slst)?[^,;]*/, () => (res.join = true));
   // "7 sc, ch 1, turn": the chain at the end is the next row's turning chain, not a stitch
-  take(/[,;]?\s*ch\s*\d?\s*,?\s*turn\b/, () => (res.turn = true));
+  take(/[,;]?\s*ch\s*\d*\s*(?:,|and|&)?\s*turn\b/, () => (res.turn = true));
   while (take(/\bturn\b/, () => (res.turn = true)));
   // "mr, 6sc": the magic ring is already the start; "36sc, slst": the slip stitch only closes the round
   take(/^\s*mr\s*[,:]\s*(?=\d)/, () => {});
@@ -286,7 +290,7 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
     let hasN = false;
     let tension = 1;
     let loop: Loop = rowLoop;
-    if (isNum(peek())) { n = +next()!; hasN = true; }
+    if (isNum(peek())) { n = Math.min(+next()!, MAX_N); hasN = true; }
     while (peek() === 'loose' || peek() === 'tight' || peek() === 'blo' || peek() === 'flo') {
       const w = next()!;
       if (w === 'loose') tension = 1.15;
@@ -295,10 +299,10 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
     }
     let type: StitchType | 'inc' | 'dec' | null = null;
     if (peek() && STITCHES.has(peek()!)) type = next() as any;
-    else if (peek() === 'in' && lastType && lastType !== 'ch') type = lastType; // "... and in each ch across"
+    else if ((peek() === 'in' || (peek() === 'each' && (peek(1) === 'st' || peek(1) === 'ch'))) && lastType && lastType !== 'ch') type = lastType; // "... and (in) each ch across"
     else { pos = start; return null; }
     // "ch 3" — number after chain
-    if (type === 'ch' && !hasN && isNum(peek())) { n = +next()!; hasN = true; }
+    if (type === 'ch' && !hasN && isNum(peek())) { n = Math.min(+next()!, MAX_N); hasN = true; }
     if (type === 'ch' && peek() === '(' && toks[pos + 1]?.t === 'counts') {
       // "ch 3 (counts as first dc)"
       pos += 2;
@@ -327,8 +331,8 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
     let eachOf: StitchType | undefined;
     let hook = 0;
     let around = false;
-    if (peek() === 'in' || peek() === 'on' || peek() === 'at') {
-      pos++;
+    if (peek() === 'in' || peek() === 'on' || peek() === 'at' || (peek() === 'each' && (peek(1) === 'st' || peek(1) === 'ch') && !hasN)) {
+      if (peek() !== 'each') pos++;
       while (peek() === 'the' || peek() === 'a' || peek() === 'an') pos++;
       readMods();
       const w = peek();
@@ -351,7 +355,7 @@ export function parseRowText(raw: string, opts: { terms: 'US' | 'UK'; leadingChI
         target = 'each-space';
       } else if (w === 'next') {
         pos++;
-        if (isNum(peek())) k = +next()!;
+        if (isNum(peek())) k = Math.min(+next()!, MAX_N);
         if (peek() === 'st' || peek() === 'ch') pos++;
         // "sl st in next 2 dc and in …": the stitches below named by their type
         else if (/^(sc|hdc|dc|tr|slst)$/.test(peek() ?? '') && /^(,|;|and|\)|\]|\*|x)$|^$/.test(peek(1) ?? '')) pos++;
@@ -597,7 +601,7 @@ export function execute(ops: Op[], prevCount: number, ringMode: boolean, prevTyp
             if (p === before) break;
           }
           aroundDepth--;
-        } else for (let i = 0; i < op.times; i++) run(op.ops, guard);
+        } else for (let i = 0; i < op.times && guard.n <= 20000; i++) run(op.ops, guard);
         continue;
       }
       const st: ProducedStitch = { type: op.type, loop: op.loop, tension: op.tension, targets: [], ring: false, isChain: op.type === 'ch', carry: op.carry };

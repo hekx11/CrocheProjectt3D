@@ -27,7 +27,9 @@ export function normalize(input: string, terms: 'US' | 'UK' = 'US'): string {
     .replace(/\bdouble\s+crochets?\b/g, ' dc ')
     .replace(/\btreble(s)?(\s+crochets?)?\b/g, ' tr ')
     .replace(/\b(magic|adjustable)\s+(ring|circle|loop)\b/g, ' mr ')
-    .replace(/\bmc\b/g, ' mr ')
+    // "MC" is "magic circle" only where a ring is: "6 sc in MC", "MC, 6 sc" ("with MC" is the main colour)
+    .replace(/\b(in|into)\s+(?:an?\s+|the\s+)?mc\b/g, '$1 mr ')
+    .replace(/^\s*mc\b(?=\s*[,:])/, ' mr ')
     .replace(/\b(in\s+)?(the\s+)?back\s+loops?(\s+only)?\b/g, ' blo ')
     .replace(/\bbl\s+only\b/g, ' blo ')
     .replace(/\b(in\s+)?(the\s+)?front\s+loops?(\s+only)?\b/g, ' flo ')
@@ -45,7 +47,7 @@ export function normalize(input: string, terms: 'US' | 'UK' = 'US'): string {
   if (terms === 'UK') s = ukToUs(s);
 
   s = s
-    .replace(/\bsc2tog\b|\binv(isible)?\s*-?\s*dec(rease)?s?\b|\bdecreases?\b|\bdecs?\b|\bdecreasing\b/g, ' dec ')
+    .replace(/\b(?:sc|hdc|dc|tr|htr|dtr)2tog\b|\binv(isible)?\s*-?\s*dec(rease)?s?\b|\bdecreases?\b|\bdecs?\b|\bdecreasing\b/g, ' dec ')
     .replace(/\bincreases?\b|\bincreasing\b|\bincs?\b/g, ' inc ')
     .replace(/\bstitch(es)?\b|\bsts\b|\bst\b/g, ' st ')
     // "ch-2 space", "ch 3 sp", "chain space", "ch-1 sp", "ch-5 loop": a chain space of the row below
@@ -60,6 +62,8 @@ export function normalize(input: string, terms: 'US' | 'UK' = 'US'): string {
     .replace(/\bcolour\b/g, 'color')
     // "sc 2, inc" → "2 sc, inc" (not "ch 3", "dec 6 times", "sc 2 sts together")
     .replace(/\b(sc|hdc|dc|tr|dtr|slst|inc|dec)\s+(\d+)\b(?!\s*(?:times|x\b|st\b|ch\b|tog|more|-|\)|\]))/g, '$2 $1')
+    // "6x inc", "6 x (sc, inc)": a count written before what it repeats → "inc x 6", "(sc, inc) x 6"
+    .replace(/(^\s*|[,;:]\s*)(\d+)\s*x(?:\s+|(?=[(\[]))(\([^()]*\)|\[[^\]]*\]|(?:inc|dec)\b)/g, '$1$3 x $2')
     .replace(/(\d)\s*x\s*(?=\d)/g, '$1 x ')
     .replace(/\bx\s*(\d+)/g, ' x $1 ')
     .replace(/\s+/g, ' ')
@@ -74,8 +78,11 @@ export function normalize(input: string, terms: 'US' | 'UK' = 'US'): string {
 /** Detect "UK terms" statements or strong UK hints in the whole text. */
 export function detectTerms(text: string): { terms: 'US' | 'UK'; explicit: boolean; suspectedUK: boolean } {
   const t = text.toLowerCase();
-  if (/\buk\s+(crochet\s+)?terms?\b|\bbritish\s+terms\b/.test(t)) return { terms: 'UK', explicit: true, suspectedUK: false };
-  if (/\bus\s+(crochet\s+)?terms?\b|\bamerican\s+terms\b/.test(t)) return { terms: 'US', explicit: true, suspectedUK: false };
+  // the first one named is the pattern's own ("US terms; a UK terms version is available")
+  const uk = t.search(/\buk\s+(crochet\s+)?terms?\b|\bbritish\s+terms\b/);
+  const us = t.search(/\bus\s+(crochet\s+)?terms?\b|\bamerican\s+terms\b/);
+  if (uk >= 0 && (us < 0 || uk < us)) return { terms: 'UK', explicit: true, suspectedUK: false };
+  if (us >= 0) return { terms: 'US', explicit: true, suspectedUK: false };
   const suspected = /\bhtr\b|\bttr\b/.test(t) || (/\b\d+\s*dc\s+(in|into)\s+(a\s+)?(magic|mr)\b/.test(t) && !/\bsc\b/.test(t));
   return { terms: 'US', explicit: false, suspectedUK: suspected };
 }

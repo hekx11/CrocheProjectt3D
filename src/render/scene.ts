@@ -43,6 +43,8 @@ export class CrochetView {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    this.renderer.domElement.setAttribute('role', 'img');
+    this.renderer.domElement.setAttribute('aria-label', '3D preview of your crochet pattern');
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -67,7 +69,20 @@ export class CrochetView {
     this.yarn.onChange = () => { this.dirty = true; };
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
-    this.renderer.domElement.addEventListener('pointerup', (e) => this.pick(e));
+    // pick a stitch on a click or tap only, not at the end of a drag, pan or pinch
+    const el = this.renderer.domElement;
+    let down: { x: number; y: number; id: number } | null = null;
+    let pointers = 0;
+    el.addEventListener('pointerdown', (e) => { pointers++; down = pointers === 1 && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null; });
+    el.addEventListener('pointercancel', () => { pointers = Math.max(0, pointers - 1); down = null; });
+    el.addEventListener('pointerup', (e) => {
+      pointers = Math.max(0, pointers - 1);
+      const d = down;
+      down = null;
+      if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) this.pick(e);
+    });
+    // after a GPU reset three.js rebuilds its state, but nothing would draw until the next drag
+    el.addEventListener('webglcontextrestored', () => { this.dirty = true; });
     // draw only when something changed (the camera moved, new positions, a new model): a big
     // piece in yarn is heavy to draw, and redrawing it every frame starves the solver
     this.controls.addEventListener('change', () => { this.dirty = true; });
@@ -90,6 +105,8 @@ export class CrochetView {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // a model framed while its tab was hidden (1×1) is framed again when it shows
+    if (!this.moved && this.mesh) this.fit();
   }
 
   /** The shape has settled: frame it again, unless the viewer has moved the camera meanwhile (the
@@ -106,9 +123,17 @@ export class CrochetView {
     this.fit();
   }
 
+  /** Nothing to show (the pattern was emptied): hide the last model until a new one comes. */
+  clear() {
+    this.dirty = true;
+    this.model = null;
+    for (const o of [this.mesh, this.shells, this.ridges, this.markers, this.yarn.group]) if (o) o.visible = false;
+  }
+
   /** New model (topology changed). */
   setModel(model: Model) {
     this.dirty = true;
+    for (const o of [this.shells, this.ridges, this.markers, this.yarn.group]) o.visible = true;
     const keepView = !!this.model;
     this.model = model;
     if (this.mesh) {
@@ -394,6 +419,8 @@ export class CrochetView {
   }
 
   highlight(line: number) {
+    // a cursor move within the same line changes nothing; recolouring a big piece is slow
+    if (line === this.highlightLine) return;
     this.dirty = true;
     this.highlightLine = line;
     this.applyColors();
@@ -582,7 +609,14 @@ export class CrochetView {
     if (!bb) return;
     const c = bb.getCenter(new THREE.Vector3());
     const r = bb.getSize(new THREE.Vector3()).length() / 2 || 50;
-    const d = r / Math.sin((this.camera.fov * Math.PI) / 360);
+    // fit the narrower of the two fields of view, so a portrait screen doesn't clip the sides
+    const vf = (this.camera.fov * Math.PI) / 180;
+    const hf = 2 * Math.atan(Math.tan(vf / 2) * this.camera.aspect);
+    const d = r / Math.sin(Math.min(vf, hf) / 2);
+    // drop any drift left over from a fling, so the reset view stays put
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
     // something lying flat (a coaster, a granny square) is shown from above, not edge-on
     const sz = bb.getSize(new THREE.Vector3());
     if (sz.y < 0.25 * Math.max(sz.x, sz.z)) this.camera.position.set(c.x + d * 0.1, c.y + d * 0.9, c.z + d * 0.42);
@@ -590,6 +624,9 @@ export class CrochetView {
     this.camera.near = d / 100;
     this.camera.far = d * 20;
     this.camera.updateProjectionMatrix();
+    // zoom stays between "close up" and "far enough to see it whole", never inside or out of sight
+    this.controls.minDistance = Math.max(r * 0.25, this.camera.near * 2);
+    this.controls.maxDistance = d * 5;
     this.controls.target.copy(c);
     this.needsFit = false;
     this.moved = false;

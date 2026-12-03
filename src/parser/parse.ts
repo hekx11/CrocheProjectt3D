@@ -84,9 +84,9 @@ function readMaterials(line: string, mat: Materials, terms: 'US' | 'UK'): boolea
     const gr = /(?:rnds?|rounds?)\s*1\s*-\s*(\d+)\s*(?:=|measures?|are)\s*([\d ./]+)\s*(cm|in(?:ches)?|")\s*(?:in\s+)?diameter/.exec(t);
     if (gr) { mat.gauge = { kind: 'rounds', rounds: +gr[1], diameter: { value: parseFraction(gr[2]), unit: gr[3].startsWith('c') ? 'cm' : 'in' } }; hit = true; }
   }
-  const len = /(length|height|tall|long)\s*:?\s*(?:approx\.?|about|~)?\s*([\d.]+)\s*(cm|mm|in(?:ches)?|"|'')/.exec(t);
+  const len = /(length|height|tall|long)\s*:?\s*(?:approx\.?|about|~)?\s*(\d+(?:\.\d+)?|\.\d+)\s*(cm|mm|in(?:ches)?\b|"|'')/.exec(t);
   if (len) { mat.finishedLength = { value: +len[2], unit: len[3].startsWith('c') ? 'cm' : len[3] === 'mm' ? 'mm' : 'in' }; hit = true; }
-  const dia = /(diameter|wide|width)\s*:?\s*(?:approx\.?|about|~)?\s*([\d.]+)\s*(cm|mm|in(?:ches)?|"|'')/.exec(t);
+  const dia = /(diameter|wide|width)\s*:?\s*(?:approx\.?|about|~)?\s*(\d+(?:\.\d+)?|\.\d+)\s*(cm|mm|in(?:ches)?\b|"|'')/.exec(t);
   if (dia) {
     const m = { value: +dia[2], unit: (dia[3].startsWith('c') ? 'cm' : dia[3] === 'mm' ? 'mm' : 'in') as 'cm' | 'mm' | 'in' };
     if (dia[1] === 'diameter') mat.finishedDiameter = m;
@@ -102,7 +102,7 @@ function headingInfo(line: string): { name: string; quantity: number; color?: st
   let quantity = 1;
   name = name.replace(/\b(make|x)\s+(two|three|four|five|six)\b/i, (_m, w, n) => `${w} ${({ two: 2, three: 3, four: 4, five: 5, six: 6 } as Record<string, number>)[n.toLowerCase()]}`);
   const q = /\(?\s*(?:make|x)\s*(\d+)\s*\)?|\(?\s*(\d+)\s*x\s*\)?$/i.exec(name);
-  if (q) { quantity = +(q[1] ?? q[2]); name = name.replace(q[0], '').trim().replace(/[:.]+$/, '').trim(); }
+  if (q) { quantity = Math.min(+(q[1] ?? q[2]), 100); name = name.replace(q[0], '').trim().replace(/[:.]+$/, '').trim(); }
   const color = colorIn(name);
   if (color) name = name.replace(new RegExp(`\\(?\\s*${color}\\s*\\)?`, 'i'), '').trim();
   name = name.replace(/\(\s*[,;]?\s*\)/g, '').replace(/^[\s,;()]+|[\s,;(]+$/g, '').trim();
@@ -127,7 +127,7 @@ function looksLikeHeading(line: string): boolean {
  *  one that ends small without decreasing (an ear, a thin tube) stays open. */
 const smallEnd = (p: PieceDef): boolean => {
   const last = p.rows[p.rows.length - 1]?.computedCount ?? 99;
-  return p.construction !== 'rows' && last <= 8 && last < Math.max(...p.rows.map((r) => r.computedCount));
+  return p.construction !== 'rows' && last <= 8 && last < p.rows.reduce((m, r) => Math.max(m, r.computedCount), -Infinity);
 };
 
 const hasOtherSide = (ops: Op[]): boolean => ops.some((o) => o.kind === 'other-side' || (o.kind === 'repeat' && hasOtherSide(o.ops)));
@@ -239,6 +239,9 @@ function sentences(line: string): { text: string; from: number }[] {
 }
 
 export function parsePattern(text: string): Pattern {
+  // no-break and figure spaces from PDFs and web pages, and tabs, are plain spaces to the grammar
+  // (one character for one, so editor offsets stay right)
+  text = text.replace(/[\t\u00a0\u2007\u202f]/g, ' ');
   const termsInfo = detectTerms(text);
   const terms = termsInfo.terms;
   const materials: Materials = { yarns: [] };
@@ -383,6 +386,11 @@ export function parsePattern(text: string): Pattern {
       body = `Rnd 1: ${body.slice(oneRound[0].length).replace(/[.\s]+$/, '')} in MR`.padEnd(body.length);
     }
     let lm = LABEL_RE.exec(body);
+    // "1. Sew the ears to the head", "2. Stuff firmly": a numbered finishing step, not round 1
+    if (lm && !(lm[1] ?? lm[4])) {
+      const rest = normalize(body.slice(lm[0].length), terms);
+      if (/^(?:sew|stuff|embroider|attach|insert|place|glue|weave|cut|pin|position|wrap)\b/.test(rest) && !/\b(?:sc|hdc|dc|tr|slst|inc|dec|ch)\b/.test(rest)) lm = null;
+    }
     if (!lm && FIRST_ROUND_RE.test(body) && (pending !== null || (piece !== undefined && piece !== null && piece.rows.length === 0))) {
       lm = Object.assign([''], { 2: '1', index: 0, input: body }) as unknown as RegExpExecArray;
       diagnostics.push({ severity: 'info', code: 'assumption', line: li, src: lineSrc, message: 'No round label here, read as round 1.' });
@@ -391,17 +399,33 @@ export function parsePattern(text: string): Pattern {
       info.kind = 'row';
       sawRow = true;
       const a = +(lm[2] ?? lm[5]);
-      const b = lm[3] ?? lm[6] ? +(lm[3] ?? lm[6])! : a;
+      let b = lm[3] ?? lm[6] ? +(lm[3] ?? lm[6])! : a;
+      if (b - a > 500) {
+        diagnostics.push({ severity: 'warning', code: 'row-sequence', line: li, src: lineSrc, message: `Rows ${a}-${b} is more than 500 rows; read as ${a}-${a + 500}.` });
+        b = a + 500;
+      }
       const word = (lm[1] ?? lm[4] ?? '').toLowerCase();
       yarnAt = { line: li, src: lineSrc };
       // colour clauses ("with CC:", "3 dc red", "change to green in last st") become yarn tokens
       const marked = markYarns(annotation ?? body.slice(lm[0].length), resolveYarn, letters);
-      const instr = marked.text;
-      const normalized = normalize(instr, terms);
+      let instr = marked.text;
+      let normalized = normalize(instr, terms);
+      // "Row 1: ch 11, sc in 2nd ch from hook and each ch across": the chain is the piece's
+      // foundation, and the row is worked along it (a short "ch 2, 6 sc in 2nd ch from hook" or a
+      // chain joined into a ring is a round start, read as before)
+      const leadCh = /^ch (\d+)\s*[,.]?\s*(?=.*\bch from hook\b)/.exec(normalized);
+      const rawCh = /^\s*(?:ch(?:ain)?)\.?\s*(\d+)\s*[,.]?\s*/i.exec(instr);
+      if (leadCh && rawCh && +leadCh[1] >= 4 && a === 1 && b === 1 && !/\bjoin\b|\bring\b/.test(normalized) && (!piece || pending || finished || piece.rows.length === 0)) {
+        const start: PieceDef['start'] = { kind: 'chain', n: Math.min(+leadCh[1], 20000), ring: false };
+        if (piece && !pending && !finished) { piece.start = start; piece.construction = 'rows'; }
+        else pendingStart = start;
+        instr = instr.slice(rawCh[0].length);
+        normalized = normalize(instr, terms);
+      }
       const chainOnly = /^ch (\d+)\s*[.,]?\s*$/.exec(normalized);
       if (chainOnly && a === 1 && b === 1 && (!piece || pending || finished || piece.rows.length === 0)) {
         info.kind = 'start';
-        const start: PieceDef['start'] = { kind: 'chain', n: +chainOnly[1], ring: false };
+        const start: PieceDef['start'] = { kind: 'chain', n: Math.min(+chainOnly[1], 20000), ring: false };
         if (piece && !pending && !finished) { piece.start = start; piece.construction = 'rows'; }
         else pendingStart = start;
         continue;
@@ -711,7 +735,7 @@ export function parsePattern(text: string): Pattern {
     const ch = /^ch (\d+)\b(.*)$/.exec(n);
     if (ch && !/,\s*(sc|dc|hdc)/.test(ch[2])) {
       info.kind = 'start';
-      const start: PieceDef['start'] = { kind: 'chain', n: +ch[1], ring: /\bring\b|\bjoin/.test(ch[2]) };
+      const start: PieceDef['start'] = { kind: 'chain', n: Math.min(+ch[1], 20000), ring: /\bring\b|\bjoin/.test(ch[2]) };
       // a chain on its own, started on another piece or left with a tail for sewing: a strap
       if (!start.ring && (pending || finished || !piece) && (pendingLoop || /\bleav(?:e|ing)\b[^.]*\b(?:tail|end)\b/.test(ch[2])) && pieces.length) {
         const host = pendingLoop?.host ?? mainPiece(pieces);
