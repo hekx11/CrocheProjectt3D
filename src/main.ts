@@ -23,6 +23,9 @@ import granny from '../fixtures/granny-square.txt?raw';
 import basket from '../fixtures/basket.txt?raw';
 import cat from '../fixtures/sleepy-cat.txt?raw';
 import littleBear from '../fixtures/little-bear.txt?raw';
+import peppermint from '../fixtures/colour-peppermint.txt?raw';
+import beachBall from '../fixtures/colour-beach-ball.txt?raw';
+import mouse from '../fixtures/colour-banded-mouse.txt?raw';
 
 const EXAMPLES: Record<string, string> = {
   'Bear head (several pieces)': bear,
@@ -34,6 +37,9 @@ const EXAMPLES: Record<string, string> = {
   'Granny square (chain spaces)': granny,
   'Basket (walls from a flat base)': basket,
   'Sleepy cat (oval start)': cat,
+  'Peppermint coaster (colour changes in a round)': peppermint,
+  'Beach ball (six colours)': beachBall,
+  'Banded mouse (colours by role)': mouse,
 };
 
 const store = {
@@ -240,7 +246,7 @@ function rebuild(force: boolean) {
   editor.dispatch(setDiagnostics(editor.state, diags));
   renderOutline($('outline'), $('outline-summary'), pattern, (line) => gotoLine(line), pickReading);
 
-  const topology = JSON.stringify([pattern.pieces.map((p) => [p.name, p.quantity, p.rows.map((r) => [r.computedCount, r.yarnId, r.line])]), pattern.seams.length, user]);
+  const topology = JSON.stringify([pattern.pieces.map((p) => [p.name, p.quantity, p.rows.map((r) => [r.computedCount, r.yarnId, r.stitchYarns?.join(), r.line])]), pattern.seams.length, user]);
   if (!force && topology === lastTopology) return;
   lastTopology = topology;
   if (lastPos && model) rememberPositions();

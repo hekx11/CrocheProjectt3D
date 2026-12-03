@@ -1,0 +1,20 @@
+Striped ball
+Hook: 3.5 mm, worsted cotton
+MC: red
+CC1: black
+CC2: white
+
+Rnd 1: With MC, 6 sc in MR (6)
+Rnd 2: inc x6 (12)
+Rnd 3: (sc, inc) x6 (18)
+Rnd 4: (2 sc, inc) x6 (24)
+Rnds 5-7: sc around (24)
+Change to CC1.
+Rnd 8: sc around (24)
+Change to CC2 in last st.
+Rnds 9-11: sc around (24)
+Rnd 12: (2 sc, dec) x6 (18)
+Stuff firmly.
+Rnd 13: (sc, dec) x6 (12)
+Rnd 14: dec x6 (6)
+Fasten off and weave in ends.

@@ -149,7 +149,7 @@ export function rewritePhrases(input: string): string {
     // side of the square", "in the corner tr", "repeat from * for each side", "in the last corner, …",
     // "in the base of the ch 4" (where the round began), "to finish the corner"
     .replace(/\(\s*which\b[^)]*\)/g, ' ')
-    .replace(/(^|[.,;]\s*)(?:in|into)\s+(?:the\s+)?(?:ring|mr|magic ring)\s*,\s*/g, '$1 ')
+    .replace(/(^\s*|[.,;]\s*)(?:in|into)\s+(?:the\s+)?(?:ring|mr|magic ring)\s*,\s*/g, '$1 ')
     .replace(/\b(?:on|along)\s+(?:the\s+)?(?:first|next|this|each|same)?\s*side(?:\s+of\s+the\s+(?:square|hexagon|piece))?\b/g, ' ')
     .replace(/\b(in|into)\s+(?:the\s+)?(?:next\s+)?corner\s+(?:tr|dc|hdc|sc|st|stitch|treble)\b/g, '$1 next st')
     .replace(/\b(?:rep(?:eat)?\s+from\s+\*\s+)(?:for|on|along)\s+(?:each|every|all|the remaining|remaining)\s+(?:\d\s+)?sides?\b/g, 'rep from * around')

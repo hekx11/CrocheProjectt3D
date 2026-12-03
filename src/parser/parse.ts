@@ -6,6 +6,7 @@ import { wordsVsReading } from './consistency';
 import { detectTerms, normalize } from './normalize';
 import { chainCountsAs, countMade, countOf, execute, parseRowText } from './row';
 import type { ExecResult } from './row';
+import { headingYarn, markYarns, readDeclarations, roleOf, ROLE_PALETTE, yarnLine as yarnOnlyLine } from './yarns';
 
 // "Rnd 5:", "5.", "Rnds 6-10:", "Round 10 - Round 14:", "R4-6 sc around"
 const LABEL_RE = /^\s*(?:(rnds?|rounds?|rows?|r)\.?\s*)?(\d+)(?:\s*(?:-|–|—|to)\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*)?(\d+))?\s*[:.)](?!\d)\s*|^\s*(rnds?|rounds?|rows?|r)\.?\s*(\d+)(?:\s*(?:-|–|—|to)\s*(?:(?:rnds?|rounds?|rows?|r)\.?\s*)?(\d+))?\s+(?!(?:and|or|&)\b)/i;
@@ -101,7 +102,7 @@ function headingInfo(line: string): { name: string; quantity: number; color?: st
   let quantity = 1;
   name = name.replace(/\b(make|x)\s+(two|three|four|five|six)\b/i, (_m, w, n) => `${w} ${({ two: 2, three: 3, four: 4, five: 5, six: 6 } as Record<string, number>)[n.toLowerCase()]}`);
   const q = /\(?\s*(?:make|x)\s*(\d+)\s*\)?|\(?\s*(\d+)\s*x\s*\)?$/i.exec(name);
-  if (q) { quantity = Math.min(+(q[1] ?? q[2]), 100); name = name.replace(q[0], '').trim(); }
+  if (q) { quantity = Math.min(+(q[1] ?? q[2]), 100); name = name.replace(q[0], '').trim().replace(/[:.]+$/, '').trim(); }
   const color = colorIn(name);
   if (color) name = name.replace(new RegExp(`\\(?\\s*${color}\\s*\\)?`, 'i'), '').trim();
   name = name.replace(/\(\s*[,;]?\s*\)/g, '').replace(/^[\s,;()]+|[\s,;(]+$/g, '').trim();
@@ -255,13 +256,58 @@ export function parsePattern(text: string): Pattern {
   const offsets: number[] = [];
   { let o = 0; for (const l of rawLines) { offsets.push(o); o += l.length + 1; } }
 
-  // Pass 1: materials anywhere (so yarn colours/weights are known before rows).
-  for (const l of rawLines) if (!LABEL_RE.test(l)) readMaterials(l, materials, terms);
+  // Pass 1: materials anywhere (so yarn colours/weights are known before rows), and the yarn
+  // roles the materials list declares ("Color A: red", "MC (main colour)", "Body color: …").
+  const declLines = new Set<number>();
+  rawLines.forEach((l, i) => {
+    if (LABEL_RE.test(l)) return;
+    const before = materials.yarns.length;
+    readMaterials(l, materials, terms);
+    const decls = readDeclarations(l);
+    if (!decls.length) return;
+    declLines.add(i);
+    // "Yarn A Black (pupil)": the colour belongs to the role, not a yarn of its own
+    materials.yarns.length = before;
+    for (const d of decls) {
+      if (materials.yarns.some((y) => y.id === d.role.key)) continue;
+      materials.yarns.push({ id: d.role.key, label: d.role.label, role: true, hint: d.hint, color: d.hint ? COLORS[d.hint] : '', weight: materials.weight, fiber: materials.fiber });
+    }
+  });
+  /** a palette colour no yarn has yet, for a role the pattern gives no colour */
+  const paletteColor = (): string => ROLE_PALETTE.find((c) => !materials.yarns.some((y) => y.color === c)) ?? DEFAULT_YARN_COLOR;
+  for (const y of materials.yarns) if (!y.color) y.color = paletteColor();
   const defaultYarn: Yarn = materials.yarns[0] ?? { id: 'main', label: 'main', color: DEFAULT_YARN_COLOR };
   if (!materials.yarns.length) materials.yarns.push(defaultYarn);
   const ensureYarn = (color: string): string => {
     if (!materials.yarns.some((y) => y.id === color)) materials.yarns.push({ id: color, label: color, color: COLORS[color] ?? DEFAULT_YARN_COLOR, weight: materials.weight, fiber: materials.fiber });
     return color;
+  };
+  /** bare letters ("with A", "[B]") are yarns once the pattern names its yarns by letter */
+  const letters = materials.yarns.some((y) => y.role && /^color [a-h]$/.test(y.id));
+  const warnedYarn = new Set<string>();
+  let yarnAt: { line: number; src: Span } = { line: 0, src: { from: 0, to: 0 } };
+  /**
+   * The yarn a reference in the text means: a role ("CC", "color B", "body color"), or a colour
+   * name (a role given that colour, else a yarn of that colour). A role the materials never list
+   * still gets a yarn of its own, with a palette colour the user can change, and a warning.
+   */
+  const resolveYarn = (ref: string): string | undefined => {
+    const role = roleOf(ref);
+    if (role) {
+      const known = materials.yarns.find((y) => y.id === role.key);
+      if (known) return known.id;
+      materials.yarns.push({ id: role.key, label: role.label, role: true, color: paletteColor(), weight: materials.weight, fiber: materials.fiber });
+      if (!warnedYarn.has(role.key)) {
+        warnedYarn.add(role.key);
+        diagnostics.push({ severity: 'warning', code: 'unknown-yarn', line: yarnAt.line, src: yarnAt.src, message: `"${role.label}" isn't in the yarn list, so it gets a colour of its own. Pick its colour under Yarn & hook, or add a line like "${role.label}: white" to the materials.` });
+      }
+      return role.key;
+    }
+    const c = colorFirst(ref);
+    if (!c) return undefined;
+    if (materials.yarns.some((y) => y.id === c)) return c;
+    const byHint = materials.yarns.find((y) => y.role && y.hint === c);
+    return byHint ? byHint.id : ensureYarn(c);
   };
 
   if (termsInfo.suspectedUK) {
@@ -275,6 +321,8 @@ export function parsePattern(text: string): Pattern {
   let pendingLoop: { host: PieceDef; label?: number; back: boolean } | null = null;
   const unnamedHost = new Map<Seam, string>();
   let yarnId = defaultYarn.id;
+  /** the yarn of a group heading ("Ears: Make in color B") its one-round pieces are made in */
+  let groupYarn: string | undefined;
   let finished = false;
   let lastLabel: number | undefined;
   let sawRow = false;
@@ -325,9 +373,18 @@ export function parsePattern(text: string): Pattern {
 
     // Annotation: "original wording  => our syntax"
     const ann = rawLine.indexOf('=>');
-    const body = ann >= 0 ? rawLine.slice(0, ann) : rawLine;
+    let body = ann >= 0 ? rawLine.slice(0, ann) : rawLine;
     const annotation = ann >= 0 ? rawLine.slice(ann + 2) : null;
 
+    // "Right Ear: In Magic ring: sc, dc, 2tr, 2dc, sc": a small piece that is one round, named on its
+    // line; under a heading that gave a yarn ("Ears: Make in color B") it is in that yarn
+    const oneRound = /^\s*([A-Za-z][A-Za-z ]{0,24}):\s*(?:in|into)\s+(?:a\s+|the\s+)?(?:magic ring|magic circle|adjustable ring|mr)\s*[:,]\s*(?=\S)/i.exec(body);
+    if (oneRound && !LABEL_RE.test(body) && /\b(?:sc|hdc|dc|tr)\b/i.test(body.slice(oneRound[0].length))) {
+      const h = headingInfo(oneRound[1]);
+      if (pending?.color && !groupYarn) groupYarn = pending.color;
+      pending = { ...h, color: h.color ? resolveYarn(h.color) : groupYarn, line: li };
+      body = `Rnd 1: ${body.slice(oneRound[0].length).replace(/[.\s]+$/, '')} in MR`.padEnd(body.length);
+    }
     let lm = LABEL_RE.exec(body);
     // "1. Sew the ears to the head", "2. Stuff firmly": a numbered finishing step, not round 1
     if (lm && !(lm[1] ?? lm[4])) {
@@ -348,7 +405,10 @@ export function parsePattern(text: string): Pattern {
         b = a + 500;
       }
       const word = (lm[1] ?? lm[4] ?? '').toLowerCase();
-      let instr = annotation ?? body.slice(lm[0].length);
+      yarnAt = { line: li, src: lineSrc };
+      // colour clauses ("with CC:", "3 dc red", "change to green in last st") become yarn tokens
+      const marked = markYarns(annotation ?? body.slice(lm[0].length), resolveYarn, letters);
+      let instr = marked.text;
       let normalized = normalize(instr, terms);
       // "Row 1: ch 11, sc in 2nd ch from hook and each ch across": the chain is the piece's
       // foundation, and the row is worked along it (a short "ch 2, 6 sc in 2nd ch from hook" or a
@@ -420,7 +480,7 @@ export function parsePattern(text: string): Pattern {
       // a round that ends with a join starts with its starting chain ("Ch 2, 10 hdc in 2nd ch from hook, join")
       const joinsHere = /\bjoin\b|\bslst (?:in|to) (?:the )?(?:top|first|beg)/.test(normalized);
       const leadingChIsTurning = piece.construction === 'rows' || piece.construction === 'joined-rounds' || joinsHere || /^\s*ch \d+\s*,/.test(normalized) && piece.rows.length > 0 && piece.start.kind === 'chain';
-      const rowOpts = { terms, leadingChIsTurning, src: lineSrc };
+      const rowOpts = { terms, leadingChIsTurning, src: lineSrc, yarns: marked.yarns };
       let parsed = parseRowText(instr, { ...rowOpts, groupsInOne });
       const notesHere: string[] = [];
       if (legs && piece.base && piece.rows.length === 0) {
@@ -480,6 +540,12 @@ export function parsePattern(text: string): Pattern {
           if (hits.length) {
             const keepCount = parsed.expectedCount;
             parsed = { ...hits[0].pr, expectedCount: keepCount, colorChange: parsed.colorChange ?? hits[0].pr.colorChange };
+            // readings are written back into the pattern: yarn tokens go back to words
+            const words = (a: string) => a.replace(/\s*@([yp])(\d+)\s*/g, (_m, k, n) => {
+              const y = materials.yarns.find((q) => q.id === marked.yarns[+n]);
+              return k === 'y' ? ` with ${y?.label ?? 'yarn'}: ` : ` with ${y?.label ?? 'yarn'} `;
+            }).replace(/\s+/g, ' ').trim();
+            for (const h of hits) h.a = words(h.a);
             readings = hits.map((h) => h.a);
             if (hits.length === 1) notesHere.push(`read as "${hits[0].a}", the only reading that gives ${want.n}`);
             else pickNeeded = true;
@@ -525,6 +591,14 @@ export function parsePattern(text: string): Pattern {
         }
       }
       if (parsed.colorChange) yarnId = ensureYarn(parsed.colorChange);
+      // a row that opens with a yarn ("With MC, 6 sc", "Attach Color B in any corner", "Rnd 3 (B):")
+      // is in that yarn from its first stitch, starting chains included
+      const lead = /^\s*@y(\d+)\b/.exec(instr);
+      if (lead) yarnId = marked.yarns[+lead[1]];
+      const rowYarn = yarnId;
+      // the yarn the row ends in carries on into the next row
+      const lastTok = [...instr.matchAll(/@[yp](\d+)/g)].pop();
+      const endYarn = marked.deferred ?? (lastTok ? marked.yarns[+lastTok[1]] : undefined);
       // a turned row inside a round piece (a hairline worked back and forth) stays a round piece
       if (parsed.turn && (piece.construction === 'rows' || piece.rows.length < 3)) piece.construction = 'rows';
       // "…, working on the other side of the chain, …": rounds all the way round the chain (an oval)
@@ -547,8 +621,12 @@ export function parsePattern(text: string): Pattern {
         const row: RowDef = {
           index: piece.rows.length + 1, label: String(label), labelNumber: label, ops: parsed.ops,
           expectedCount: parsed.expectedCount, computedCount: ex.stitches.length ? ex.stitches.length : stitchCount,
-          yarnId, join: parsed.join, turn: parsed.turn, line: li, src: lineSrc, status: 'ok',
+          yarnId: rowYarn, join: parsed.join, turn: parsed.turn, line: li, src: lineSrc, status: 'ok',
         };
+        if (ex.stitches.some((q) => q.yarn && q.yarn !== rowYarn)) {
+          row.stitchYarns = ex.stitches.map((q) => q.yarn ?? rowYarn);
+          row.yarnId = row.stitchYarns.find((_, k) => !ex.stitches[k].isChain) ?? row.stitchYarns[0];
+        }
         // "Pull up a loop of light gray yarn in the 11th stitch" since the row before: this row
         // starts there, not at the first stitch (a tiara's point in the middle of its band)
         if (label === a && prev) {
@@ -596,6 +674,7 @@ export function parsePattern(text: string): Pattern {
           }
         }
       }
+      if (endYarn) yarnId = endYarn;
       piece.rows.filter((r) => r.line === li).forEach((r) => (r.status = status));
       info.status = status;
       info.piece = piece.id;
@@ -608,6 +687,44 @@ export function parsePattern(text: string): Pattern {
     }
 
     // --- non-row lines ----------------------------------------------------
+    yarnAt = { line: li, src: lineSrc };
+    // "Color A: red", "MC (main colour): brown", "Body color: worsted weight (4)"
+    if (declLines.has(li) && !sawRow) { info.kind = 'material'; continue; }
+    /** a yarn named outside a row: for the rows that follow, or the next piece */
+    const useYarnId = (id: string, quantity?: number, attach = false) => {
+      if (pending) { pending.color = id; if (quantity) pending.quantity = quantity; }
+      else if (!piece && !quantity) yarnId = id;
+      else if (piece && (!finished || attach)) { yarnId = id; finished = false; }
+      else pending = { name: `Piece ${pieces.length + 1}`, quantity: quantity ?? 1, color: id, line: li };
+    };
+    // "In color B:", "Change to body color.", "Chg to C2", "Attach Color B in any corner.", "With MC:"
+    const yl = yarnOnlyLine(body, resolveYarn, letters);
+    if (yl) { useYarnId(yl.id, yl.quantity, yl.attach); info.kind = 'material'; continue; }
+    {
+      const mk = markYarns(body, resolveYarn, letters);
+      // "Fasten off CC.": that yarn ends, the piece goes on
+      if (mk.ended && !mk.yarns.length && !/[a-z]/i.test(mk.text)) { info.kind = 'finish'; continue; }
+      // "With A, ch 4, join with a sl st to form a ring.": the yarn, then the rest of the line as usual
+      const lead = /^\s*@y(\d+)\s*/.exec(mk.text);
+      const rest = lead ? mk.text.slice(lead[0].length) : '';
+      if (lead && /^\s*(?:with|in|using)\s/i.test(body) && rest.trim() && !rest.includes('@') && body.endsWith(rest)) {
+        useYarnId(mk.yarns[+lead[1]]);
+        body = ' '.repeat(body.length - rest.length) + rest;
+      }
+    }
+    // "Ears: Make in color B", "Back legs: In body color. Make 2", "Tail: Start in color B, place a marker …"
+    {
+      const colon = /^\s*([A-Za-z][A-Za-z0-9 /&'()-]{0,30}?)\s*:/.exec(body);
+      const hy = colon && !/^(?:notes?|tips?|materials|yarns?|gauge|hook|size|abbreviations|colou?rs?)$/i.test(colon[1].trim()) ? headingYarn(body, resolveYarn) : undefined;
+      if (colon && hy && hy.at >= colon[0].length - 1 && !body.slice(colon[0].length, hy.at).trim()) {
+        info.kind = 'heading';
+        const h = headingInfo(colon[1]);
+        const q = /\b(?:make|x)\s*(\d+)\b/i.exec(body);
+        pending = { name: h.name, quantity: q ? +q[1] : h.quantity, color: hy.id, line: li };
+        groupYarn = undefined;
+        continue;
+      }
+    }
     const isMat = readMaterials(body, { yarns: [] }, terms);
     const yarnLine = /^(?:(?:make|x)\s*\d+\s*,?\s*)?(?:start(?:ing)?\s+)?(?:in|with|use|using)\s+.{1,30}?\s+(?:colou?r\s+)?yarn\s*[:.]?\s*$/i.test(body.trim()) || /^(?:with|in|using)\s+[a-z ]{1,24}?\s*:?\s*$/i.test(body.trim()) && !!colorIn(body);
     if (isMat && !sawRow && !yarnLine) { info.kind = 'material'; continue; }
@@ -721,7 +838,9 @@ export function parsePattern(text: string): Pattern {
       }
       info.kind = 'heading';
       if (/^(written )?pattern|instructions|abbreviations|materials|notes?$/i.test(body.trim())) continue;
-      pending = { ...headingInfo(body), line: li };
+      const h = headingInfo(body);
+      pending = { ...h, color: h.color ? resolveYarn(h.color) : undefined, line: li };
+      groupYarn = undefined;
       continue;
     }
     if (isMat && !piece) { info.kind = 'material'; continue; }

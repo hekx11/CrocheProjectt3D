@@ -10,6 +10,11 @@ Everything runs in your browser: no server, no upload, no account.
   - shorthand like `Rnd 3: (sc, inc) x6 (18)`
   - sentences like `Ch 3 (counts as first dc), work 11 dc into the ring, join with a sl st to the top of the beginning ch-3. (12 dc)`
   - repeats written as `*…; rep from * around`, ranges like `Rnds 5-10:`, BLO/FLO, colour changes, "loose"/"tight", UK terms.
+- **Several yarn colours.** Colours can be named by colour (`white`) or by role, as patterns do: `MC`, `CC`, `CC1`, `C2`, `Color A`, `Yarn B Green (iris)`, `Body color`. The materials list gives a role its colour (`Color A: red`). A role without one gets its own colour from a palette. A role the list never mentions gets one too, and its line is flagged. Changes are read:
+  - between rounds and pieces: `Change to body color.`, `Chg to C2`, `Rnd 3 (B):`, `Ears: Make 2 in color B`, `Attach Color B in any corner`, `change to green in last st`, `fasten off A`
+  - in the middle of a round, stitch by stitch: `With CC: inc x10; with MC: inc x6 (32)`, `(3 dc red, switch to white, 3 dc white) x4`, `sc in next 3 sts with A`, `[A] sc 3, [B] sc 1`, `drop A, pick up B`
+
+  Every stitch is drawn in its own yarn. Under **Yarn & hook** every yarn has a swatch: pick a colour and the model is recoloured straight away, without reshaping it. Your choice is remembered for that pattern.
 - **Checks stitch counts.** A count in brackets is compared with what the instructions produce. Lines are marked:
   - *ok*
   - *assumption* (hover to see what was assumed)

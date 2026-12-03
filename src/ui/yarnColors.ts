@@ -26,7 +26,7 @@ export function applyColorOverrides(p: Pattern, all: ColorOverrides): Map<string
 export function yarnsInUse(p: Pattern): Yarn[] {
   const used = new Set<string>();
   for (const pc of p.pieces) {
-    for (const r of pc.rows) used.add(r.yarnId);
+    for (const r of pc.rows) { used.add(r.yarnId); for (const y of r.stitchYarns ?? []) used.add(y); }
     for (const s of pc.sections) if (s.yarnId) used.add(s.yarnId);
   }
   const ys = p.materials.yarns.filter((y) => used.has(y.id));
