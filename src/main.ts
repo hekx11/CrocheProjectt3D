@@ -11,7 +11,7 @@ import { CrochetView } from './render/scene';
 import type { Pattern } from './model/types';
 import { renderOutline } from './ui/outline';
 import { applyColorOverrides, patternKey, renderYarnColors, yarnsInUse, type ColorOverrides } from './ui/yarnColors';
-import { importPdf, renderPage } from './pdf/extract';
+import { PdfLockedError, importPdf, renderPage } from './pdf/extract';
 import { startTour } from './ui/tour';
 
 import ball from '../fixtures/ball.txt?raw';
@@ -107,6 +107,19 @@ $('m-reset').addEventListener('click', () => {
   syncMaterialsForm();
   readMaterialsForm();
 });
+
+/** Hook, yarn weight and tension only size the stitches when nothing more exact is known. Say
+ *  so in the panel, and grey them out, instead of letting changes there silently do nothing. */
+function showSizeRule(source: string) {
+  const note = $('m-size-note');
+  const why = source === 'your gauge' ? 'Your gauge below decides the size. Clear it to size from your hook and yarn instead.'
+    : source.startsWith('pattern gauge') ? 'This pattern gives its gauge, so the size comes from that. Enter your own gauge below to change it.'
+    : source.startsWith('fitted to finished size') ? 'This pattern gives its finished size, so the stitches are sized to match it. Enter your own gauge below to change it.'
+    : '';
+  note.textContent = why;
+  note.hidden = !why;
+  for (const id of ['m-tension', 'm-hook', 'm-weight']) ($(id) as HTMLInputElement | HTMLSelectElement).disabled = !!why;
+}
 
 // ---------------------------------------------------------------- yarn colours
 let colors: ColorOverrides = {};
@@ -263,6 +276,7 @@ function rebuild(force: boolean) {
   model = buildModel(pattern, user, warm);
   view.setModel(model);
   view.highlight(-1); // the new mesh starts uncoloured; let onCursor below light the line again
+  showSizeRule(model.sizing.source);
   $('size-source').textContent = `Worked out from ${model.sizing.source}, ${model.sizing.fiber} yarn · one sc ≈ ${model.sizing.w.toFixed(1)} × ${model.sizing.h.toFixed(1)} mm`;
   $('solving').hidden = false;
   job++;
@@ -313,9 +327,16 @@ const ex = $('examples') as HTMLSelectElement;
 for (const name of Object.keys(EXAMPLES)) ex.add(new Option(name, name));
 ex.addEventListener('change', () => {
   if (!ex.value) return;
-  setText(EXAMPLES[ex.value]);
+  if (okToReplace(`Load the ${ex.value.replace(/\s*\(.*\)$/, '')} example?`)) setText(EXAMPLES[ex.value]);
   ex.value = '';
 });
+/** Ask before something replaces a pattern the person wrote or changed; an empty editor or an
+ *  untouched example is replaced without asking (Ctrl+Z brings it back either way). */
+function okToReplace(question: string): boolean {
+  const mine = editor.state.doc.toString().trim();
+  const untouched = !mine || Object.values(EXAMPLES).some((t) => t.trim() === mine);
+  return untouched || confirm(`${question} It replaces the pattern you have open.`);
+}
 function setText(text: string) {
   editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
   clearTimeout(timer); // the dispatch scheduled a rebuild; the one below does it now
@@ -346,14 +367,23 @@ $('file-any').addEventListener('change', async (e) => {
   // go by the content, not the name: a PDF saved as .txt must not land in the editor as binary
   const head = new TextDecoder().decode(await f.slice(0, 1024).arrayBuffer());
   if (head.includes('%PDF-') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await openPdf(f);
-  else setText(await f.text());
+  else if (okToReplace(`Open ${f.name}?`)) setText(await f.text());
 });
 
 // PDF import with review step
 let pdfSeq = 0;
+let pdfFile: File | null = null;
+const tryPassword = () => { const pw = ($('pdf-pw') as HTMLInputElement).value; if (pdfFile && pw) void openPdf(pdfFile, pw); };
+$('pdf-pw-go').addEventListener('click', tryPassword);
+// Enter in the password box tries it, instead of submitting (and closing) the dialog
+$('pdf-pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tryPassword(); } });
 let pdfDoc: any = null;
-async function openPdf(f: File) {
+async function openPdf(f: File, password?: string) {
   const seq = ++pdfSeq;
+  const lock = $('pdf-password');
+  const pw = $('pdf-pw') as HTMLInputElement;
+  lock.hidden = true;
+  pdfFile = f;
   const dlg = $('pdf-dialog') as HTMLDialogElement;
   const ta = $('pdf-textarea') as HTMLTextAreaElement;
   const use = $('pdf-use') as HTMLButtonElement;
@@ -371,11 +401,11 @@ async function openPdf(f: File) {
   dlg.onclose = () => {
     if (seq !== pdfSeq) return;
     done();
-    if (dlg.returnValue === 'use' && ta.value.trim()) setText(ta.value);
+    if (dlg.returnValue === 'use' && ta.value.trim() && okToReplace('Use the pattern from this PDF?')) setText(ta.value);
   };
   if (!dlg.open) dlg.showModal();
   try {
-    const res = await importPdf(f, (i, n) => { if (seq === pdfSeq && n > 3) ta.placeholder = `Reading page ${i} of ${n}…`; });
+    const res = await importPdf(f, (i, n) => { if (seq === pdfSeq && n > 3) ta.placeholder = `Reading page ${i} of ${n}…`; }, password);
     if (seq !== pdfSeq || !dlg.open) { void res.doc.loadingTask?.destroy(); return; }
     pdfDoc = res.doc;
     ta.value = res.text;
@@ -392,6 +422,14 @@ async function openPdf(f: File) {
   } catch (err) {
     if (seq !== pdfSeq) return;
     ta.value = '';
+    if (err instanceof PdfLockedError) {
+      // a locked PDF: ask for its password right here; it is used only on this device
+      warn.append(Object.assign(document.createElement('li'), { textContent: err.wrong ? 'That password did not open this PDF. Check it and try again.' : 'This PDF is locked with a password. Enter it to read the pattern.' }));
+      lock.hidden = false;
+      pw.value = '';
+      pw.focus();
+      return;
+    }
     warn.append(Object.assign(document.createElement('li'), { textContent: `Could not read this PDF: ${(err as Error).message}. You can paste the pattern text instead.` }));
   } finally {
     if (seq === pdfSeq) { use.disabled = false; ta.placeholder = ''; }
@@ -416,9 +454,7 @@ guide.addEventListener('click', (e) => {
 });
 guide.addEventListener('close', () => {
   if (guide.returnValue !== 'example') return;
-  const mine = editor.state.doc.toString().trim();
-  const untouched = !mine || Object.values(EXAMPLES).some((t) => t.trim() === mine);
-  if (untouched || confirm('Load the Little bear example? It replaces the pattern you have open.')) setText(littleBear);
+  if (okToReplace('Load the Little bear example?')) setText(littleBear);
 });
 
 // ---------------------------------------------------------------- guided tour

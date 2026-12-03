@@ -64,6 +64,7 @@
     <aside id="materials" class="panel" hidden aria-label="Yarn and hook">
       <h2>Yarn &amp; hook</h2>
       <p class="muted small">Filled in from your pattern. Change anything to match what you are really using, and the size and look of the model will follow.</p>
+      <p id="m-size-note" class="size-note small" hidden></p>
       <label>How tightly do you crochet?
         <select id="m-tension">
           <option value="tight">Tightly</option>
@@ -107,6 +108,10 @@
           <div class="pdf-page"><canvas id="pdf-canvas" role="img" aria-label="A page of your PDF"></canvas></div>
           <div class="pdf-text">
             <ul id="pdf-warnings" class="warnings"></ul>
+            <div id="pdf-password" class="pdf-password" hidden>
+              <label>Password <input id="pdf-pw" type="password" autocomplete="off" /></label>
+              <button type="button" id="pdf-pw-go" class="btn soft">Try again</button>
+            </div>
             <textarea id="pdf-textarea" spellcheck="false" aria-label="Pattern text read from the PDF"></textarea>
           </div>
         </div>
